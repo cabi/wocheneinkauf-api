@@ -9,7 +9,6 @@
         "php": ">=8.4",
         "ext-ctype": "*",
         "ext-iconv": "*",
-        "api-platform/core": "^5",
         "doctrine/doctrine-migrations-bundle": "^4.0",
         "doctrine/orm": "^3.8",
         "symfony/apache-pack": "^1.0",
@@ -24,7 +23,6 @@
         "symfony/yaml": "8.2.*"
     },
     "require-dev": {
-        "api-platform/test": "^5",
         "pestphp/pest": "^4",
         "phpmd/phpmd": "^3.0",
         "phpstan/extension-installer": "^1.4",

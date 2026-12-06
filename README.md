@@ -1,7 +1,7 @@
 # Wocheneinkauf API
 
-Sync server for the Wocheneinkauf shopping-list app: a PHP 8.4 / Symfony 8 /
-API Platform 5 port of the Python implementation, meant to serve the same
+Sync server for the Wocheneinkauf shopping-list app: a PHP 8.4 / Symfony 8.2
+port of the Python implementation, meant to serve the same
 mobile clients and the same operations setup.
 
 Everything runs in [ddev](https://ddev.com). There is no need for PHP, Composer
