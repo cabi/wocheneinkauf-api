@@ -1,0 +1,7 @@
+extends: []
+rules:
+  operation-summary: off
+  operation-operationId: off
+  security-defined: off
+  operation-4xx-response: off
+  info-license: off

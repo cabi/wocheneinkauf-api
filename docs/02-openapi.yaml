@@ -1,0 +1,347 @@
+openapi: 3.1.0
+info:
+  title: Wocheneinkauf API
+  version: 0.0.1
+  description: Normative wire contract of the existing FastAPI service. P is WOCHENEINKAUF_API_PREFIX.
+servers:
+  - url: /
+paths:
+  /:
+    get:
+      operationId: webShell
+      responses:
+        '200':
+          description: Built web shell.
+          headers: {$ref: '#/components/headers/SecurityHeaders'}
+          content: {text/html: {schema: {type: string}}}
+        '308': {description: Prefix without trailing slash redirects, headers: {Location: {schema: {type: string}, example: /api/}}}
+        '503':
+          description: Web build is absent.
+          content: {text/html: {schema: {type: string}, example: '<h1>Wocheneinkauf</h1><p>Webclient nicht gebaut / Web client not built. Run npm ci and npm run build in web/.</p>'}}
+    head:
+      operationId: webShellHead
+      responses:
+        '200': {description: Shell headers}
+        '308': {description: Prefix without trailing slash redirects}
+  /healthz:
+    get:
+      operationId: healthz
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {type: object, required: [ok], properties: {ok: {const: true}}}, example: {ok: true}}}}
+  /info:
+    get:
+      operationId: info
+      responses:
+        '200': {description: Service information, content: {application/json: {schema: {$ref: '#/components/schemas/Info'}, example: {version: '0.0.1', api_url: null, share_url: null, privacy: null, words_hash: '0123456789abcdef'}}}}
+  /words:
+    get:
+      operationId: words
+      responses:
+        '200': {description: Ordered display word list, content: {application/json: {schema: {$ref: '#/components/schemas/Words'}, example: {hash: '0123456789abcdef', words: [{word: Apfel, emoji: '🍎'}, {word: Käse, emoji: '🧀'}, {word: unknown, emoji: null}]}}}}
+  /privacy:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Lang'}
+      responses:
+        '200':
+          description: Rendered Markdown
+          headers: {Vary: {schema: {type: string}, example: Accept-Language}}
+          content:
+            text/markdown:
+              schema: {type: string}
+              example: '# Privacy\n'
+        '404': {$ref: '#/components/responses/PrivacyDisabled'}
+  /lists:
+    post:
+      operationId: createList
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NameIn'}, example: {name: Groceries}}}}
+      responses:
+        '201': {description: List created, content: {application/json: {schema: {$ref: '#/components/schemas/ListCreated'}, example: {code: 'x7kt 3m9v q2rc 58hb f4jd 6nwp z0', name: Einkauf}}}}
+        '400': {$ref: '#/components/responses/NameBad'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/CreateListFailed'}
+  /bundles:
+    post:
+      operationId: createBundle
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BundleIn'}, example: {codes: ['0123456789abcdefghijklm', '0123456789abcdefghijklx']}}}}
+      responses:
+        '201': {description: Bundle created, content: {application/json: {schema: {$ref: '#/components/schemas/BundleCreated'}, example: {token: '$$TOKEN_AFITU0FCJ775:L$$'}}}}
+        '404': {$ref: '#/components/responses/ListNotFound'}
+        '422': {$ref: '#/components/responses/BundleSize'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/CreateBundleFailed'}
+  /bundle:
+    get:
+      operationId: getBundle
+      security: [{bundle: []}]
+      responses:
+        '200': {description: Existing lists in bundle order, content: {application/json: {schema: {$ref: '#/components/schemas/BundleResolved'}, example: {lists: [{code: '0123 4567 89ab cdef ghij kl', name: Groceries}]}}}}
+        '404': {$ref: '#/components/responses/BundleNotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /list:
+    get:
+      operationId: getList
+      security: [{list: []}]
+      responses:
+        '200': {description: Full list snapshot, content: {application/json: {schema: {$ref: '#/components/schemas/ListState'}, example: {name: Groceries, items: [], photos: [], revision: 0}}}}
+        '404': {$ref: '#/components/responses/ListNotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    patch:
+      operationId: renameList
+      security: [{list: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NameIn'}, example: {name: Pantry}}}}
+      responses:
+        '200': {description: Renamed, content: {application/json: {schema: {$ref: '#/components/schemas/NamedRevision'}, example: {name: Pantry, revision: 1}}}}
+        '400': {$ref: '#/components/responses/NameBad'}
+        '404': {$ref: '#/components/responses/ListNotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /items:
+    post:
+      operationId: addItems
+      security: [{list: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AddIn'}, examples: {text: {value: {text: '🍎 Apfel, Käse', author: Alice, note: '2 Stück'}}, photo: {value: {photo_id: 4}}}}}}
+      responses:
+        '200': {description: Add result; created is full Item objects, content: {application/json: {schema: {$ref: '#/components/schemas/AddResult'}, example: {created: [], skipped: 1, revision: 2}}}}
+        '400': {$ref: '#/components/responses/BadInput'}
+        '404': {$ref: '#/components/responses/ItemOrPhotoNotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    delete:
+      operationId: clearDone
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/DoneRequired'}]
+      responses:
+        '200': {description: Cleared done items, content: {application/json: {schema: {$ref: '#/components/schemas/ClearDoneResult'}, example: {ok: true, removed: 2, revision: 3}}}}
+        '400': {$ref: '#/components/responses/ClearDoneBad'}
+        '404': {$ref: '#/components/responses/ListNotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /items/{item_id}:
+    parameters: [{$ref: '#/components/parameters/ItemId'}]
+    patch:
+      operationId: updateItem
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/ItemId'}, {$ref: '#/components/parameters/Base'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PatchIn'}, examples: {done: {value: {done: true}}, note: {value: {note: null}}}}}}
+      responses:
+        '200': {description: Updated item, content: {application/json: {schema: {$ref: '#/components/schemas/Item'}, example: {id: 1, text: Apfel, emoji: '🍎', created_at: 1700000000, author: null, done: true, photo: null, link: null, note: null, rev: 2}}}}
+        '400': {$ref: '#/components/responses/BadInput'}
+        '404': {$ref: '#/components/responses/ItemNotFound'}
+        '409': {$ref: '#/components/responses/ItemConflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    delete:
+      operationId: deleteItem
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/ItemId'}, {$ref: '#/components/parameters/Base'}]
+      responses:
+        '200': {description: Deleted, content: {application/json: {schema: {$ref: '#/components/schemas/RevisionResult'}, example: {ok: true, revision: 4}}}}
+        '404': {$ref: '#/components/responses/ItemNotFound'}
+        '409': {$ref: '#/components/responses/ItemChanged'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /items/{item_id}/move:
+    post:
+      operationId: moveItem
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/ItemId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MoveIn'}
+            example: {after: null}
+      responses:
+        '200': {description: Moved, content: {application/json: {schema: {$ref: '#/components/schemas/RevisionResult'}, example: {ok: true, revision: 5}}}}
+        '400': {$ref: '#/components/responses/MoveBad'}
+        '404': {$ref: '#/components/responses/ItemNotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /items/{item_id}/transfer:
+    post:
+      operationId: transferItem
+      security: [{list: [], targetList: []}]
+      parameters: [{$ref: '#/components/parameters/ItemId'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TransferIn'}}}}
+      responses:
+        '200': {description: Transfer receipt, content: {application/json: {schema: {$ref: '#/components/schemas/TransferResult'}, example: {operation_id: 0123456789abcdef0123456789abcdef, item: {id: 1, text: Apfel, emoji: '🍎', created_at: 1700000000, author: null, done: false, photo: null, link: null, note: null, rev: 1}, revision: 2, target_revision: 1}}}}
+        '400': {$ref: '#/components/responses/TransferBad'}
+        '404': {$ref: '#/components/responses/TransferNotFound'}
+        '409': {$ref: '#/components/responses/TransferConflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /items/{item_id}/transfer/undo:
+    post:
+      operationId: undoTransfer
+      security: [{list: [], targetList: []}]
+      parameters: [{$ref: '#/components/parameters/ItemId'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UndoIn'}, example: {operation_id: 0123456789abcdef0123456789abcdef}}}}
+      responses:
+        '200': {description: Undone, content: {application/json: {schema: {$ref: '#/components/schemas/UndoResult'}, example: {ok: true}}}}
+        '404': {$ref: '#/components/responses/TransferNotFound'}
+        '409': {$ref: '#/components/responses/TransferConflict'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /photos:
+    post:
+      operationId: addPhoto
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/Text'}, {$ref: '#/components/parameters/Author'}, {$ref: '#/components/parameters/Persist'}, {$ref: '#/components/parameters/Note'}]
+      requestBody: {required: true, content: {image/jpeg: {schema: {type: string, format: binary}}}}
+      responses:
+        '200': {description: Photo item added, content: {application/json: {schema: {$ref: '#/components/schemas/PhotoUploadResult'}, example: {created: [], skipped: 0, revision: 6, photo_limit_reached: false}}}}
+        '400': {$ref: '#/components/responses/BadInput'}
+        '404': {$ref: '#/components/responses/ListNotFound'}
+        '413': {$ref: '#/components/responses/ImageLarge'}
+        '415': {$ref: '#/components/responses/JpegExpected'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /photos/{photo_id}/thumb:
+    put:
+      operationId: putThumbnail
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/PhotoId'}]
+      requestBody: {required: true, content: {image/jpeg: {schema: {type: string, format: binary}}}}
+      responses:
+        '200': {description: Thumbnail stored, content: {application/json: {schema: {$ref: '#/components/schemas/RevisionResult'}, example: {ok: true, revision: 7}}}}
+        '400': {$ref: '#/components/responses/BadInput'}
+        '404': {$ref: '#/components/responses/PhotoNotFound'}
+        '409': {$ref: '#/components/responses/ThumbnailExists'}
+        '413': {$ref: '#/components/responses/ThumbLarge'}
+        '415': {$ref: '#/components/responses/JpegExpected'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /photos/{photo_id}:
+    patch:
+      operationId: renamePhoto
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/PhotoId'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LabelIn'}, example: {label: Käse}}}}
+      responses:
+        '200': {description: Renamed photo, content: {application/json: {schema: {$ref: '#/components/schemas/PhotoRenameResult'}, example: {photo: {id: 4, name: abc.jpg, label: '🧀 Käse', thumb: false, created_at: 1700000000}, revision: 8}}}}
+        '400': {$ref: '#/components/responses/LabelBad'}
+        '404': {$ref: '#/components/responses/PhotoNotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    delete:
+      operationId: forgetPhoto
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/PhotoId'}]
+      responses:
+        '200': {description: Forgotten, content: {application/json: {schema: {$ref: '#/components/schemas/RevisionResult'}, example: {ok: true, revision: 9}}}}
+        '404': {$ref: '#/components/responses/PhotoNotFound'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /images/{name}:
+    get:
+      operationId: getImage
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/ImageName'}, {$ref: '#/components/parameters/Size'}]
+      responses:
+        '200': {description: JPEG file, headers: {Cache-Control: {schema: {type: string}, example: no-store}}, content: {image/jpeg: {schema: {type: string, format: binary}}}}
+        '400': {$ref: '#/components/responses/SizeBad'}
+        '404': {$ref: '#/components/responses/ImageNotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /events:
+    get:
+      operationId: events
+      security: [{list: []}]
+      parameters: [{$ref: '#/components/parameters/Since'}]
+      responses:
+        '200': {description: Current revision after immediate change or long-poll timeout, content: {application/json: {schema: {$ref: '#/components/schemas/RevisionOnly'}, example: {revision: 9}}}}
+        '404': {$ref: '#/components/responses/ListNotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+components:
+  securitySchemes:
+    list: {type: apiKey, in: header, name: X-Wocheneinkauf-List}
+    bundle: {type: apiKey, in: header, name: X-Wocheneinkauf-Bundle}
+    targetList: {type: apiKey, in: header, name: X-Wocheneinkauf-Target-List}
+  headers:
+    SecurityHeaders:
+      description: CSP, Referrer-Policy, X-Content-Type-Options, Cache-Control.
+      schema: {type: string}
+  parameters:
+    Lang: {in: query, name: lang, schema: {type: string, enum: [de, en]}}
+    ItemId: {in: path, name: item_id, required: true, schema: {type: integer, minimum: 1}}
+    PhotoId: {in: path, name: photo_id, required: true, schema: {type: integer, minimum: 1}}
+    ImageName: {in: path, name: name, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]+\\.jpg$'}}
+    Base: {in: query, name: base, schema: {type: integer, minimum: 0}}
+    Since: {in: query, name: since, schema: {type: integer, minimum: 0, default: 0}}
+    DoneRequired: {in: query, name: done, required: true, schema: {type: boolean, const: true}}
+    Size: {in: query, name: size, schema: {type: string, enum: [full, thumb], default: full}}
+    Text: {in: query, name: text, schema: {type: string, maxLength: 4000, default: ''}}
+    Author: {in: query, name: author, schema: {type: [string, 'null'], maxLength: 40}}
+    Persist: {in: query, name: persist, schema: {type: boolean, default: false}}
+    Note: {in: query, name: note, schema: {type: [string, 'null'], maxLength: 1000}}
+  schemas:
+    Error: {type: object, required: [detail], properties: {detail: {type: string}}}
+    NameIn: {type: object, required: [name], additionalProperties: false, properties: {name: {type: string, minLength: 1, maxLength: 60}}}
+    ListCreated: {type: object, required: [code, name], properties: {code: {type: string}, name: {type: string}}}
+    ListRef: {type: object, required: [code, name], properties: {code: {type: string}, name: {type: string}}}
+    BundleIn: {type: object, required: [codes], properties: {codes: {type: array, minItems: 2, maxItems: 20, items: {type: string}}}}
+    BundleCreated: {type: object, required: [token], properties: {token: {type: string}}}
+    BundleResolved: {type: object, required: [lists], properties: {lists: {type: array, items: {$ref: '#/components/schemas/ListRef'}}}}
+    Info: {type: object, required: [version, api_url, share_url, privacy, words_hash], properties: {version: {type: string}, api_url: {type: [string, 'null']}, share_url: {type: [string, 'null']}, privacy: {oneOf: [{type: 'null'}, {type: object, required: [hash], properties: {hash: {type: string}}}]}, words_hash: {type: string}}}
+    Words: {type: object, required: [hash, words], properties: {hash: {type: string}, words: {type: array, items: {type: object, required: [word, emoji], properties: {word: {type: string}, emoji: {type: [string, 'null']}}}}}}
+    PhotoRef: {type: object, required: [id, name, thumb], properties: {id: {type: integer}, name: {type: string}, thumb: {type: boolean}}}
+    Photo: {type: object, required: [id, name, label, thumb, created_at], properties: {id: {type: integer}, name: {type: string}, label: {type: [string, 'null']}, thumb: {type: boolean}, created_at: {type: integer}}}
+    Item: {type: object, required: [id, text, emoji, created_at, author, done, photo, link, note, rev], properties: {id: {type: integer}, text: {type: string}, emoji: {type: [string, 'null']}, created_at: {type: integer}, author: {type: [string, 'null']}, done: {type: boolean}, photo: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/PhotoRef'}]}, link: {type: [string, 'null']}, note: {type: [string, 'null']}, rev: {type: integer}}}
+    ListState: {type: object, required: [name, items, photos, revision], properties: {name: {type: string}, items: {type: array, items: {$ref: '#/components/schemas/Item'}}, photos: {type: array, items: {$ref: '#/components/schemas/Photo'}}, revision: {type: integer}}}
+    AddIn: {type: object, properties: {text: {type: [string, 'null']}, author: {type: [string, 'null'], maxLength: 40}, photo_id: {type: [integer, 'null']}, note: {type: [string, 'null'], maxLength: 1000}}}
+    AddResult: {type: object, required: [created, skipped, revision], properties: {created: {type: array, items: {$ref: '#/components/schemas/Item'}}, skipped: {type: integer, minimum: 0}, revision: {type: integer}}}
+    PhotoUploadResult: {allOf: [{$ref: '#/components/schemas/AddResult'}, {type: object, required: [photo_limit_reached], properties: {photo_limit_reached: {type: boolean}}}]}
+    PatchIn: {type: object, properties: {text: {type: [string, 'null']}, done: {type: [boolean, 'null']}, persist: {type: [boolean, 'null']}, note: {type: [string, 'null'], maxLength: 1000}}}
+    MoveIn: {type: object, properties: {after: {type: [integer, 'null']}}}
+    RevisionResult: {type: object, required: [ok, revision], properties: {ok: {const: true}, revision: {type: integer}}}
+    RevisionOnly: {type: object, required: [revision], properties: {revision: {type: integer}}}
+    NamedRevision: {type: object, required: [name, revision], properties: {name: {type: string}, revision: {type: integer}}}
+    LabelIn: {type: object, required: [label], properties: {label: {type: string, minLength: 1, maxLength: 200}}}
+    PhotoRenameResult: {type: object, required: [photo, revision], properties: {photo: {$ref: '#/components/schemas/Photo'}, revision: {type: integer}}}
+    TransferPhotoIn: {type: object, required: [id, name, thumb], properties: {id: {type: integer}, name: {type: string}, thumb: {type: boolean}}}
+    TransferSnapshot: {type: object, required: [id, text, emoji, created_at, author, done, photo], properties: {id: {type: integer}, text: {type: string}, emoji: {type: [string, 'null']}, created_at: {type: integer}, author: {type: [string, 'null']}, done: {type: boolean}, photo: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/TransferPhotoIn'}]}, note: {type: [string, 'null']}}}
+    TransferIn: {type: object, required: [operation_id, expected], properties: {operation_id: {type: string, format: uuid}, expected: {$ref: '#/components/schemas/TransferSnapshot'}, text: {type: [string, 'null'], maxLength: 4000}, persist: {type: [boolean, 'null']}, note: {type: [string, 'null'], maxLength: 1000}}}
+    TransferResult: {type: object, required: [operation_id, item, revision, target_revision], properties: {operation_id: {type: string}, item: {$ref: '#/components/schemas/Item'}, revision: {type: integer}, target_revision: {type: integer}}}
+    UndoIn: {type: object, required: [operation_id], properties: {operation_id: {type: string, format: uuid}}}
+    UndoResult: {type: object, required: [ok], properties: {ok: {const: true}}}
+    ClearDoneResult: {type: object, required: [ok, removed, revision], properties: {ok: {const: true}, removed: {type: integer, minimum: 0}, revision: {type: integer}}}
+  responses:
+    Validation: {description: Pydantic validation error, content: {application/json: {schema: {type: object}, example: {detail: [{loc: [body, name], msg: Field required, type: missing}]}}}}
+    NameBad: {description: Invalid name, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'name must be 1-60 characters'}}}}
+    BadInput:
+      description: Invalid domain input
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          examples:
+            empty: {value: {detail: 'empty text'}}
+            text: {value: {detail: 'text too long (max 200 characters)'}}
+            note: {value: {detail: 'note too long (max 1000 characters)'}}
+            persist: {value: {detail: 'persist only applies to photo items'}}
+            nothing: {value: {detail: 'nothing to change'}}
+            label: {value: {detail: 'text required to remember a photo'}}
+    MoveBad: {description: Invalid move, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'cannot move an item after itself'}}}}
+    ClearDoneBad: {description: done=true is required, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'only done=true is supported'}}}}
+    LabelBad: {description: Invalid label, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'label must be 1-200 characters'}}}}
+    TransferBad: {description: Invalid transfer, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, examples: {same: {value: {detail: transfer_same_list}}, empty: {value: {detail: 'empty text'}}, text: {value: {detail: 'text too long (max 200 characters)'}}, note: {value: {detail: 'note too long (max 1000 characters)'}}, label: {value: {detail: 'text required to remember a photo'}}, persist: {value: {detail: 'persist only applies to photo items'}}}}}}
+    ItemConflict: {description: Item conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, examples: {changed: {value: {detail: item_changed}}, limit: {value: {detail: photo_limit}}, duplicate: {value: {detail: 'item already exists'}}}}}}
+    TransferConflict: {description: Transfer conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, examples: {changed: {value: {detail: transfer_changed}}, duplicate: {value: {detail: transfer_duplicate}}, expired: {value: {detail: transfer_expired}}, limit: {value: {detail: photo_limit}}}}}}
+    ItemChanged: {description: Optimistic concurrency conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: item_changed}}}}
+    ListNotFound: {description: List absent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: list_not_found}}}}
+    ItemNotFound: {description: Item absent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: item not found}}}}
+    ItemOrPhotoNotFound: {description: Item or photo absent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, examples: {item: {value: {detail: item not found}}, photo: {value: {detail: photo not found}}}}}}
+    PhotoNotFound: {description: Photo absent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: photo not found}}}}
+    ImageNotFound: {description: Image absent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: image not found}}}}
+    BundleNotFound: {description: Bundle absent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: bundle_not_found}}}}
+    PrivacyDisabled: {description: Privacy disabled, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: privacy notice disabled}}}}
+    BundleSize: {description: Invalid bundle size, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: bundle_size}}}}
+    ThumbnailExists: {description: Thumbnail already exists, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: thumbnail exists}}}}
+    ImageLarge: {description: Full image too large, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: image too large}}}}
+    ThumbLarge: {description: Thumbnail too large, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: image too large}}}}
+    JpegExpected: {description: JPEG signature required, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: JPEG expected}}}}
+    SizeBad: {description: Invalid size, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: size must be full or thumb}}}}
+    TransferNotFound: {description: Receipt or target absent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, examples: {receipt: {value: {detail: transfer_not_found}}, target: {value: {detail: transfer_target_not_found}}}}}}
+    RateLimited: {description: Rate limit exceeded, headers: {Retry-After: {schema: {type: integer, minimum: 1}, required: true}}, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: rate_limited}}}}
+    CreateListFailed: {description: Code generation failed after 3 collisions, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: could not create list}}}}
+    CreateBundleFailed: {description: Token generation failed after 3 collisions, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: could not create bundle}}}}
