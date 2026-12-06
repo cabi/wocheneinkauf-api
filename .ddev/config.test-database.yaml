@@ -1,0 +1,11 @@
+# Project-specific ddev configuration, merged into config.yaml on every start.
+# Kept in its own file so the settings stay next to their reason.
+hooks:
+  post-start:
+    # The test suite uses its own database (see .env.test). The "db" user may
+    # not create databases, so the root account prepares it on every start.
+    # Creating and granting is idempotent; `composer test:prepare` only creates
+    # the schema.
+    - exec: >-
+        mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS wocheneinkauf_test;
+        GRANT ALL PRIVILEGES ON wocheneinkauf_test.* TO 'db'@'%';"

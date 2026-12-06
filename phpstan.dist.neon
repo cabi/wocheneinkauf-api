@@ -1,0 +1,15 @@
+parameters:
+    level: 10
+
+    paths:
+        - src
+        - tests
+
+    # phpstan-symfony inspects the compiled container, so `composer phpstan`
+    # warms the cache before analysing. Without the file the extension silently
+    # gives up and every service-id check is lost.
+    symfony:
+        containerXmlPath: var/cache/dev/App_KernelDevDebugContainer.xml
+
+    # Tests boot the kernel, which touches the filesystem and the database.
+    treatPhpDocTypesAsCertain: false

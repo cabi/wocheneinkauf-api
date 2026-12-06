@@ -1,0 +1,35 @@
+api_platform:
+    title: 'Wocheneinkauf API'
+    # Placeholder, filled once the ported API has a version of its own.
+    version: '0.0.0'
+    defaults:
+        stateless: true
+        cache_headers:
+            vary: ['Content-Type', 'Authorization', 'Origin']
+    # JSON only: no JSON-LD, HAL, JSON:API, CSV or XML representations.
+    formats:
+        json: ['application/json']
+    docs_formats:
+        jsonopenapi: ['application/vnd.openapi+json']
+    # RFC 7807 errors only. API Platform's default error formats start with
+    # JSON-LD, and no JSON-LD encoder exists here, so an error response would
+    # fail to serialize.
+    error_formats:
+        jsonproblem: ['application/problem+json']
+        json: ['application/problem+json', 'application/json']
+    # Swagger UI and ReDoc are disabled, the raw OpenAPI document is enough.
+    enable_swagger_ui: false
+    enable_re_doc: false
+    # API Platform serves the entrypoint (the list of resource classes) only in
+    # JSON-LD, HAL, JSON:API or HTML. All of those formats are disabled above,
+    # so the route would answer 500; a JSON-only API does not need it anyway.
+    enable_entrypoint: false
+    # The documentation routes (GET /api/docs.jsonopenapi) exist in dev only, so a
+    # production deployment answers 404 for them. API Platform validates this as a
+    # compile-time boolean and rejects %env(bool:...)% placeholders, hence the
+    # environment blocks at the end of this file instead of an env variable.
+    enable_docs: false
+
+when@dev:
+    api_platform:
+        enable_docs: true
