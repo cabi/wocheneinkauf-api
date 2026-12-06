@@ -30,7 +30,7 @@ install: ## Install PHP and frontend dependencies
 	$(DDEV) composer install
 	$(DDEV) exec npm ci --prefix web
 
-test: ## Run the test suite (Pest)
+test: ## Create the test database and run the test suite (Pest)
 	$(DDEV) composer test
 
 test-prepare: ## Create the test database

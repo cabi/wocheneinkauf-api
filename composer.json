@@ -12,6 +12,7 @@
         "doctrine/doctrine-migrations-bundle": "^4.0",
         "doctrine/orm": "^3.8",
         "symfony/apache-pack": "^1.0",
+        "symfony/clock": "8.2.*",
         "symfony/console": "8.2.*",
         "symfony/dotenv": "8.2.*",
         "symfony/flex": "^2",
@@ -78,7 +79,10 @@
         "post-update-cmd": [
             "@auto-scripts"
         ],
-        "test": "vendor/bin/pest",
+        "test": [
+            "@test:prepare",
+            "vendor/bin/pest"
+        ],
         "test:prepare": "bin/console doctrine:database:create --if-not-exists --env=test",
         "phpstan": [
             "bin/console cache:warmup --env=dev",

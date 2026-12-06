@@ -18,8 +18,8 @@ or Node on the host.
 ddev start
 ddev composer install
 ddev exec npm ci --prefix web
-ddev composer test:prepare   # creates the wocheneinkauf_test database
-make test                    # or: ddev composer test
+ddev composer test          # creates the test database, then runs Pest
+make test                    # same, via the Makefile
 make qa                      # tests + PHPStan + PHPMD
 ```
 
@@ -51,11 +51,39 @@ overrides what the test suite needs (separate database
 `wocheneinkauf_test`, a privacy-notice operator). Put local overrides into
 `.env.local`, which is git-ignored.
 
-The test database has to exist before the first `composer test` run:
+`composer test` and `make test` create the `wocheneinkauf_test` database
+(`test:prepare`) before running Pest, so no manual step is needed. `.ddev`
+also creates and grants the database on every `ddev start`.
 
-```bash
-ddev composer test:prepare
-```
+## Writing tests
+
+Pest is the test framework; every test folder (`tests/Api`, `tests/Unit`,
+`tests/Store`) binds to `App\Tests\ApiTestCase`, which extends Symfony's
+`WebTestCase`. Before each test the base case:
+
+- applies `tests/Support/schema.sql` (idempotent) and resets every table:
+  rows are deleted in foreign-key order and the auto-increment counters restart
+  at 1, so ids are deterministic like the Python fresh-database fixtures;
+- points `WOCHENEINKAUF_IMAGES` at a fresh temp directory and wipes it
+  afterwards;
+- restores `$_ENV` and `$_SERVER` after the test.
+
+The helpers are static methods on `ApiTestCase` (PHPStan cannot see Pest's
+binding, and helper names must not start with `test`):
+
+- `request(method, uri, [json, raw, query, headers])` returns an `ApiResponse`
+  value object with `status`, `headers`, `json` and `raw`;
+- `h(code)`, `bundle(token)`, `target(code)` build the list/bundle/target
+  request headers;
+- `createList(name)`, `addItem(text, code, fields)`,
+  `uploadPhoto(bytes, code, query)`, `events(code, since)` are the common
+  request shortcuts; `assertStatusCode` and `assertDetail` check the response;
+- `JPEG` and `CODE_RE` are the raw image body and list-code shape constants;
+- `withEnv([...])` overrides an environment variable before the first request
+  of a test (the kernel boots once per client, so call it before any request);
+- `mockTime(...)` freezes the clock (Symfony Clock), `secondConnection()` opens
+  a second DBAL connection for concurrency tests, and `serviceContainer()` /
+  `bootTestKernel()` expose the kernel services.
 
 ## Web client
 
