@@ -30,7 +30,7 @@ use PHPUnit\Framework\Assert;
 
 describe('test_codes.py', function (): void {
     it('test_generate_grouped_form — a generated code has six groups of four symbols and one of two', function (): void {
-        expect(CodeGenerator::generate())->toMatch('/^'.ApiTestCase::CODE_RE.'$/');
+        expect(CodeGenerator::generate())->toMatch(ApiTestCase::CODE_RE);
     });
 
     it('test_generate_is_random — 100 generated codes are 100 different codes', function (): void {

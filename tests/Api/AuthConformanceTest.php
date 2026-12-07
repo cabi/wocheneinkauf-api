@@ -344,13 +344,16 @@ describe('target_list', function (): void {
     });
 
     it('target_list — the writes bucket is hit once per list, source and target', function (): void {
-        ApiTestCase::withEnv(['WOCHENEINKAUF_RATE_WRITES_PER_MINUTE' => '1']);
+        // The items are written under the default limit: with one write per minute every
+        // further write on a list answers 429, which is what the transfers below assert.
         $source = ApiTestCase::createList('Food');
         $target = ApiTestCase::createList('Clothes');
         $other = ApiTestCase::createList('Other');
         $first = AuthConformanceTestHelpers::item($source, 'Milch');
         $second = AuthConformanceTestHelpers::item($source, 'Brot');
         $third = AuthConformanceTestHelpers::item($other, 'Hemd');
+
+        ApiTestCase::withEnv(['WOCHENEINKAUF_RATE_WRITES_PER_MINUTE' => '1']);
 
         ApiTestCase::assertStatusCode(AuthConformanceTestHelpers::transferOf($source, $target, $first), 200);
 

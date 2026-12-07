@@ -44,7 +44,7 @@ abstract class ApiTestCase extends WebTestCase
     public const JPEG = "\xff\xd8\xff\xe0"."\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 
     /** The list-code shape shared by all endpoints that return a code. */
-    public const CODE_RE = '^(?:[0-9a-hjkmnp-tv-z]{4}-){6}[0-9a-hjkmnp-tv-z]{2}$';
+    public const CODE_RE = '/^(?:[0-9a-hjkmnp-tv-z]{4}-){6}[0-9a-hjkmnp-tv-z]{2}$/';
 
     private static ?KernelBrowser $client = null;
     private static ?Connection $connection = null;
