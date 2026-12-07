@@ -4,12 +4,18 @@ The server runs on shared hosting without SSH: an Apache with `.htaccess`,
 PHP-FPM 8.4 and one MariaDB database. The document root is the uploaded
 `public/` directory. Nothing on the server needs the console, a shell or cron.
 
-A release is a directory built on your machine (`make release`, see
-[tools/build-release.php](../tools/build-release.php)). It contains the
-application, a production `vendor/` directory, the built web client and the
-configuration compiled into `.env.local.php`. You upload the directory with an
-SFTP or FTPS client (section 4) and run the database migrations through an HTTP
-endpoint.
+A release is a directory with the application, a production `vendor/`
+directory, the built web client and the configuration compiled into
+`.env.local.php`. Two ways bring it to the server:
+
+- by hand: `make release` builds the directory on your machine, you upload it
+  with an SFTP or FTPS client (section 5) and run the database migrations
+  through an HTTP endpoint (section 6);
+- with GitHub Actions: a pushed tag builds the release, uploads it and runs the
+  migration (section 4).
+
+Both ways need the configuration of section 2 and use the same scripts in
+`tools/`.
 
 ## 1. What the hoster must provide
 
@@ -59,7 +65,7 @@ endpoint.
   3 with `pm.max_children = 8`: with 7 long polls open, `healthz` and a write
   each answered in 0.03 s; with 8 open, both waited 24 s, until the long polls
   ended. The application therefore limits the number of open long polls
-  (section 9): keep `WOCHENEINKAUF_EVENTS_TOTAL` at `pm.max_children - 4` or
+  (section 10): keep `WOCHENEINKAUF_EVENTS_TOTAL` at `pm.max_children - 4` or
   below, so that four workers stay free for the other requests.
 - `post_max_size` of at least 5 MB plus some margin (the PHP default, 8M, is
   enough), and never `0`: `0` means no limit, and the JSON bodies of the API
@@ -88,7 +94,7 @@ endpoint.
 - A proxy or CDN of the hoster in front of Apache: put its IP addresses into
   `TRUSTED_PROXIES` (section 2), otherwise the rate limits count all visitors
   as one. The application logs a warning while `TRUSTED_PROXIES` is empty and
-  the requests arrive from a private address (section 9).
+  the requests arrive from a private address (section 10).
 - Worth asking for: `ServerTokens Prod` in the Apache configuration, so that
   the `Server` header of every response does not show the Apache version.
 
@@ -114,7 +120,7 @@ Mandatory:
 | `DEFAULT_URI` | the public address, for example `https://www.example.org` |
 | `WOCHENEINKAUF_API_PREFIX` | the path the whole application is mounted under. `/` when the release has its own domain. |
 | `WOCHENEINKAUF_PRIVACY` | `on` together with `WOCHENEINKAUF_OPERATOR` (your name and address) and `WOCHENEINKAUF_CONTACT` (an e-mail address), or `off` when the privacy notice comes from `WOCHENEINKAUF_PRIVACY_FILE`. |
-| `WOCHENEINKAUF_SETUP_TOKEN` | a random string of at least 32 characters that allows the migration endpoint, for example from `ddev exec php -r 'echo bin2hex(random_bytes(16));'` (32 hexadecimal characters). The build refuses a shorter one. It is cleared after the setup, see section 5. |
+| `WOCHENEINKAUF_SETUP_TOKEN` | a random string of at least 32 characters that allows the migration endpoint, for example from `ddev exec php -r 'echo bin2hex(random_bytes(16));'` (32 hexadecimal characters). The build refuses a shorter one. It is cleared after the setup, see section 6. |
 
 The other variables in the template carry the application defaults. Remove the
 `#` in front of a variable to change it.
@@ -135,7 +141,7 @@ Three settings matter on small hosting packages:
 - `WOCHENEINKAUF_IMAGES` (default `%kernel.project_dir%/var/images`): the
   directory must lie outside the document root. The build refuses a path
   inside `public/`. When every release gets its own directory on the server
-  (section 4), point it to a directory outside the release directories, for
+  (section 5), point it to a directory outside the release directories, for
   example `/INSTALLATION_DIR/images`: the photos are then still found after
   the switch to the new release.
 
@@ -173,8 +179,9 @@ The Make target runs `ddev exec php tools/build-release.php`. The script:
    `https://` address.
 
 The result is `var/release`. The script prints the file count and the size.
-Options: `--env-file=<file>` and `--out=<dir>` (inside `var/`),
-`--help` lists them.
+Options: `--env-file=<file>` and `--out=<dir>` (inside `var/`). `--env-only`
+writes only `.env.local.php` into an existing release directory, after the same
+checks (section 4, "Rotate a secret"). `--help` lists the options.
 
 `var/release` holds `.env.local.php` with all secrets. Do not commit it, do
 not send it to anybody and delete old copies.
@@ -190,7 +197,7 @@ and php-fpm, in a second ddev project:
    document root `app/public`, MariaDB 10.11.
 2. `ddev start` starts the project `wocheneinkauf-api-stage`. Its database is
    dropped and created empty, so every run starts from scratch.
-3. The first setup of section 5 runs with curl: `GET /healthz` must answer
+3. The first setup of section 6 runs with curl: `GET /healthz` must answer
    `503 schema_outdated`, `POST /setup/migrate` with the setup token from
    `deploy/.env.production.local` must answer `200`, then `GET /healthz` must
    answer `200`. Any other answer stops the target with a message.
@@ -227,7 +234,166 @@ To check the rate limit across the php-fpm workers, add
 case, the other cases need the normal limit): exactly 3 of 8 parallel writes
 must pass. Copy `deploy/stage/config.yaml` back afterwards.
 
-## 4. Upload
+## 4. Deployment with GitHub Actions
+
+GitHub Actions runs three workflows on the repository
+[cabi/wocheneinkauf-api](https://github.com/cabi/wocheneinkauf-api). They call
+the same scripts as the sections below: `tools/build-release.php` builds the
+release, `tools/deploy-ftp.sh` uploads it and `tools/trigger-migration.sh` runs
+the migration.
+
+| Workflow | Runs | What it does |
+| --- | --- | --- |
+| `ci.yml` | on every push to a branch and on every pull request | calls `build.yml` for the environment `test`: the tests and a release built with dummy values, so no secret is needed |
+| `deploy.yml` | on every pushed tag `v…` | calls `build.yml` for the environment `production`, writes `.env.local.php` from the secrets, uploads the release and runs the migration |
+| `deploy.yml` | started by hand with the target `null` | builds the release and prints the upload and the migration with `--dry-run` in the job summary, without touching the server |
+| `deploy.yml` | started by hand with the target `ftp` | the same as a pushed tag |
+| `build.yml` | only called by the two workflows above | runs the tests against a MariaDB 10.11, then builds the release, removes `.env.local.php` and keeps the release for 7 days as the artifact `release` |
+
+The test group `e2e` needs a running server and does not run on GitHub. It runs
+locally with `make test-e2e`, against the stage after `make release-stage`.
+
+The artifact carries no secrets. The repository is public, so `build.yml`
+deletes `.env.local.php` right after the build, and the job `deploy` of
+`deploy.yml` writes the file again with `php tools/build-release.php
+--env-only`, from the secrets, after the download. `--env-only` runs the checks
+of the full build and writes nothing else.
+
+### The upload window
+
+The pipeline uploads into one directory, `FTP_REMOTE_DIR`, and replaces its
+files. That is the installation of section 5 whose document root does not
+change. When every release gets its own directory and the document root has to
+be switched (section 5), upload by hand: the workflow runs the migration right
+after the upload and would reach the previous release.
+
+The upload takes minutes, depending on the FTP connection. While it runs, the
+installation holds a mixture of old and new files, and requests can fail.
+Deploy at a quiet time. When the release brings a new migration, API requests
+answer `503 {"detail": "schema_outdated"}` from the end of the upload until the
+migration step has run, because the application refuses to serve data on a
+schema that is not current. The web shell and the migration endpoint stay
+available. Without a new migration, the API answers again right after the
+upload. The first request then builds the cache (see "Cut a release").
+
+### Secrets and variables
+
+The values come from the GitHub environment `production` (repository settings,
+Environments). The release build refuses an empty `APP_SECRET` and an empty
+setup token, so a missing secret fails the run before anything reaches the
+server.
+
+| Secret | Content, as in section 2 |
+| --- | --- |
+| `APP_SECRET` | at least 32 random characters, for example from `ddev exec php -r 'echo bin2hex(random_bytes(32));'` |
+| `WOCHENEINKAUF_SETUP_TOKEN` | at least 32 random characters, from the same command |
+| `DATABASE_URL` | the address of the production database, for example `mysql://USER:PASSWORD@HOST:3306/DATABASE?serverVersion=10.11.19-MariaDB&charset=utf8mb4` |
+| `FTP_HOST` | `ftps://HOST` or `sftp://HOST`. Without a scheme the upload goes over plain FTP, which section 5 advises against |
+| `FTP_USER` | the user name of the FTP account |
+| `FTP_PASSWORD` | the password of the FTP account |
+
+The variables are optional. An empty or missing variable keeps the value of
+`deploy/.env.production.local.example`.
+
+| Variable | Content, as in section 2 |
+| --- | --- |
+| `DEFAULT_URI` | the address of the site, for example `https://www.example.org` |
+| `WOCHENEINKAUF_OPERATOR` | the operator named in the privacy notice |
+| `WOCHENEINKAUF_CONTACT` | the contact address named in the privacy notice |
+| `WOCHENEINKAUF_API_PREFIX` | the API prefix, usually `/` |
+| `TRUSTED_PROXIES` | the proxies that terminate TLS |
+| `FTP_REMOTE_DIR` | the installation directory on the server, for example `/INSTALLATION_DIR`. Default `/`, the top directory of the FTP account |
+
+`tools/render-production-env.php` writes these values into a copy of the
+template, and the workflow builds that copy. The script overwrites its target
+file. On a machine whose `deploy/.env.production.local` is filled in by hand,
+pass another target: `php tools/render-production-env.php
+deploy/.env.production.local.example /tmp/env.production.local`.
+
+### Cut a release
+
+1. Wait for the CI run of the commit on `main` to pass.
+2. Tag the commit and push the tag:
+
+   ```sh
+   git tag v1.2.0
+   git push origin v1.2.0
+   ```
+
+3. Open the run of the workflow Deploy under Actions. The jobs test the
+   commit, build the release, upload it and run the migration. The deployment
+   job fails when `GET /healthz` does not answer `200` after the migration.
+
+Only one deployment runs at a time. A second tag waits for the first one.
+
+A release from the pipeline differs from a release built on your machine:
+
+- It keeps `WOCHENEINKAUF_SETUP_TOKEN`, because the next release needs the token
+  for its migration. The endpoint therefore stays on, and step 6 of section 6
+  does not apply. The token is in the GitHub secrets and in `.env.local.php`
+  on the server.
+- It has no warm cache. The upload script deletes `var/cache/prod` of the
+  previous release, and the first request after the upload builds the cache
+  again, which takes a few seconds (section 7, step 4).
+
+### Null deployment
+
+A manual run of Deploy with the target `null` (Actions, Deploy, Run workflow)
+builds the release with the production values and runs both scripts with
+`--dry-run`. The job summary of the job `deploy` lists the lftp commands with
+the password hidden, the number and size of the files, and the two requests of
+the migration with the token hidden. Nothing is uploaded and no migration runs.
+
+`tools/deploy-ftp.sh --dry-run` and `tools/trigger-migration.sh --dry-run`
+print the same on your machine. The variables are those of the tables above.
+
+### Without the pipeline
+
+When GitHub Actions is unavailable, do both steps by hand. Build and upload the
+release as in sections 3 and 5: `make release` builds it on your machine from
+`deploy/.env.production.local`, and you upload `var/release` with an SFTP or
+FTPS client. Then run the migration as in section 6, step 3, or let the script
+send the requests of that step. The token comes from a hidden prompt, so it is
+neither on the command line nor in the history of the shell:
+
+```sh
+read -rs -p 'Setup token: ' WOCHENEINKAUF_SETUP_TOKEN; echo
+export WOCHENEINKAUF_SETUP_TOKEN
+WOCHENEINKAUF_BASE_URL=https://YOUR_DOMAIN tools/trigger-migration.sh
+unset WOCHENEINKAUF_SETUP_TOKEN
+```
+
+`WOCHENEINKAUF_API_PREFIX` is optional, the default is `/`. With `--dry-run`
+the script prints the requests instead of sending them.
+
+### Rotate a secret
+
+To change `APP_SECRET`, `WOCHENEINKAUF_SETUP_TOKEN` or another value, update
+the secret (or the variable) in the GitHub environment `production`, then
+start the workflow Deploy by hand on the current tag with the target `ftp`.
+The run builds that version again with the new values, uploads the release and
+runs the migration, which changes nothing when the schema is current.
+
+To replace the env file of a release on your machine only, update
+`deploy/.env.production.local` by hand or render it from the environment with
+`tools/render-production-env.php`, then write the file into a release that
+`make release` built before:
+
+```sh
+ddev exec php tools/build-release.php --env-only --env-file=deploy/.env.production.local
+```
+
+Upload `var/release/.env.local.php` into the release directory on the server
+and replace the old file. A manual run of Deploy with the target `null` prints
+the commands of the upload and the migration.
+
+### Protection rules
+
+The GitHub environment `production` has no protection rule yet. A rule such as
+required reviewers can be added later under Settings, Environments. The
+workflows need no change for it: every deployment waits for the approval.
+
+## 5. Upload by hand
 
 Upload over SFTP or FTPS, never over plain FTP: `.env.local.php` carries the
 database password, `APP_SECRET` and the setup token, and a replaced `index.php`
@@ -251,7 +417,7 @@ not. Upload in this order:
 7. `public/` last
 
 Then point the document root at the `public/` directory of the new directory.
-The previous release directory stays untouched for the rollback (section 7),
+The previous release directory stays untouched for the rollback (section 8),
 and a request that arrives during the upload still gets the previous release.
 
 When the hoster does not let you change the document root, upload into the
@@ -288,7 +454,18 @@ older version would keep its wrong copy on the server. The excludes keep a
 server's photos, cache and logs out of the mirror, so `--delete` does not
 remove them when the target is the directory of a running release.
 
-## 5. First setup
+Optional, scripted: [tools/deploy-ftp.sh](../tools/deploy-ftp.sh) runs the same
+mirror command. The connection data comes from the environment: `FTP_HOST`,
+`FTP_USER`, `FTP_PASSWORD`, and optionally `FTP_REMOTE_DIR` (default `/`) and
+`RELEASE_DIR` (default `var/release`). lftp reads the password from the
+environment, so the password is not on the command line. The script stops with
+an error after about half a minute when the server is unreachable. After the
+upload it deletes `var/cache/prod` in the target directory: the compiled cache
+belongs to the files of the previous release (section 7, step 4).
+`tools/deploy-ftp.sh --dry-run` prints the commands, the number of files and
+their size without connecting.
+
+## 6. First setup
 
 1. Create the database in the hoster's panel: MariaDB (or MySQL), character
    set `utf8mb4`. Note the host, the name, the user, the password and the
@@ -297,7 +474,7 @@ remove them when the target is the directory of a running release.
    means the application runs and reaches the database, and only the tables
    are missing. A `500` here points to `DATABASE_URL` (wrong credentials,
    wrong database name) or to a missing PHP extension; the reason is in the
-   log file, see section 8. A `404` means the document root does not point at
+   log file, see section 9. A `404` means the document root does not point at
    `public/` or `WOCHENEINKAUF_API_PREFIX` is wrong. A `403` means the document
    root points at the release root instead of its `public/` directory.
 3. Run the migrations once from a shell (bash or zsh). The commands read the
@@ -319,7 +496,7 @@ remove them when the target is the directory of a running release.
    | 401 | `{"detail": "unauthorized"}` | the token does not match `WOCHENEINKAUF_SETUP_TOKEN`. |
    | 404 | `{"detail": "Not Found"}` | `WOCHENEINKAUF_SETUP_TOKEN` is empty, or the path is wrong. |
    | 429 | `{"detail": "rate_limited"}` | more than 30 wrong tokens per minute from one address. Try again after the `Retry-After` seconds. |
-   | 500 | `{"detail": "migration failed"}` | a migration failed. The reason is in the log file (section 8), usually a missing privilege of the database user. |
+   | 500 | `{"detail": "migration failed"}` | a migration failed. The reason is in the log file (section 9), usually a missing privilege of the database user. |
 
    The endpoint needs only the token in the JSON body. It runs the migrations
    inside the request, so the server needs neither a console nor cron
@@ -327,9 +504,13 @@ remove them when the target is the directory of a running release.
    `not_found` rate limit (`WOCHENEINKAUF_RATE_NOT_FOUND_PER_MINUTE`, 30 per
    client address and minute), so guessing the token gets `429`; a right token
    is not counted (`src/Controller/SetupController.php`). Every rejected request
-   is logged as a warning, without the token and the address (section 8). The
+   is logged as a warning, without the token and the address (section 9). The
    build refuses a non-empty token shorter than 32 characters. The answers of
    the endpoint carry `Cache-Control: no-store` (`src/Http/NoStoreListener.php`).
+   [tools/trigger-migration.sh](../tools/trigger-migration.sh) sends the same
+   request and checks `healthz` afterwards. Section 4, "Without the pipeline"
+   shows the call; `tools/trigger-migration.sh --dry-run` prints the
+   requests without sending them.
 
 4. Open `https://YOUR_DOMAIN/healthz` again: `200 {"ok": true}`.
 5. Open `https://YOUR_DOMAIN/` in a browser. The first request builds the
@@ -347,14 +528,15 @@ remove them when the target is the directory of a running release.
    `WOCHENEINKAUF_API_PREFIX` is compiled into the cache: a changed prefix
    needs `var/cache/prod` deleted, the next request builds it again.
 
-## 6. Updates
+## 7. Updates
+With GitHub Actions, steps 2 to 6 are one pushed tag (section 4).
 
 1. The release directory on the server stays as it is for the rollback
-   (section 7). Rename `var/release` to `var/release-YYYY-MM-DD` before the
+   (section 8). Rename `var/release` to `var/release-YYYY-MM-DD` before the
    next build to keep the built directory on your machine too.
 2. `make release` (and `make build` first when the web client changed).
 3. Upload into a fresh release directory and point the document root at its
-   `public/` directory, as in section 4.
+   `public/` directory, as in section 5.
 4. Nothing to delete: the new release directory has no `var/cache/prod` yet,
    the first request builds it. When you uploaded into the directory of the
    running release instead, delete `var/cache/prod` first: the compiled
@@ -364,24 +546,27 @@ remove them when the target is the directory of a running release.
    no data. Set the setup token for this step and clear it afterwards.
 6. Check `healthz`.
 
-## 7. Rollback
+## 8. Rollback
 
 Point the document root back at the `public/` directory of the previous
 release and check `healthz`. Nothing has to be uploaded: the previous release
 still has its compiled container in `var/cache/prod`. The `.env.local.php` of
 the previous release holds the setup token it was built with, when it was
-built with one: blank the token there first (section 5, step 6), otherwise the
+built with one: blank the token there first (section 6, step 6), otherwise the
 rollback switches the setup endpoint on again. When the document root cannot
 be changed, upload the kept
-`var/release-YYYY-MM-DD` directory as in section 4 instead, delete
+`var/release-YYYY-MM-DD` directory as in section 5 instead, delete
 `var/cache/prod` and check `healthz`.
+
+With the pipeline (section 4), start the workflow Deploy by hand on the
+previous tag with the target `ftp`. The run builds that version with the
+secrets that are set now, uploads it and runs its migrations.
 
 A rollback restores the code, not the database schema: the migrations only run
 forward. Roll back only to a release that needs no older schema, that is, a
 release from before the first migration you ran after it.
 
-## 8. Logs
-## 8. Logs
+## 9. Logs
 
 Production logs go to files in `var/log` of the release
 (`config/packages/monolog.yaml`, handler `nested`): one file per day,
@@ -391,7 +576,7 @@ records of the same request. Responses `404` and `405` are not logged.
 Deprecations go to a second file, `prod-deprecation-YYYY-MM-DD.log`.
 
 The application creates `var/log` with the first entry, so `var/` must be
-writable by PHP (section 1). Read the files over SFTP or FTPS (section 4); a
+writable by PHP (section 1). Read the files over SFTP or FTPS (section 5); a
 hoster's file manager shows them too. The entries hold exception messages,
 which can contain data of a request. The mode `600` keeps the files from the
 other accounts of the server.
@@ -409,7 +594,7 @@ not with the next response (`src/Cleanup/CleanupService.php:32-47`). A database
 with a pending migration gets no pass and therefore no such entry
 (`src/Cleanup/CleanupTerminateListener.php:24-26`, `tests/Api/CleanupCadenceTest.php:301-319`).
 
-## 9. Cleanup, long polling and rate limits
+## 10. Cleanup, long polling and rate limits
 
 - No cron job is needed. The cleanup (expired share bundles, old undo receipts,
   empty and idle lists, orphaned photos) runs after a response, in a
@@ -436,7 +621,7 @@ with a pending migration gets no pass and therefore no such entry
   empty `TRUSTED_PROXIES` behind a hoster proxy makes all visitors share one
   address, so the limits apply to all of them together. A `TRUSTED_PROXIES`
   that lists proxies nobody controls lets clients forge their address. The
-  application writes a warning to the log file (section 8), once per PHP
+  application writes a warning to the log file (section 9), once per PHP
   process, while `TRUSTED_PROXIES` is empty and the requests come from a
   private address,
   which is what a hoster proxy looks like (section 1). Measured in the staging
@@ -444,24 +629,24 @@ with a pending migration gets no pass and therefore no such entry
   with an empty `TRUSTED_PROXIES`: all visitors shared one address, and the
   eleventh list creation of an hour got `429`, whoever sent it.
 
-## 10. Security notes
+## 11. Security notes
 
 - All secrets are in `.env.local.php`, outside the document root, with mode
   `600`. The web server cannot deliver it: with the document root set
   correctly, `public/.htaccess` passes a request for `/.env.local.php` to
   `index.php`, which answers `404`. With the document root set to the release
   root by mistake, the `.htaccess` of the release root answers `403` for
-  everything. Keep the mode at `600` (see section 4).
+  everything. Keep the mode at `600` (see section 5).
 - The document root is `public/`. Nothing else in the release is reachable
   over HTTP.
 - `WOCHENEINKAUF_SETUP_TOKEN` stays empty except for the migration. Choose a
   random value of at least 32 characters each time you need it
   (`ddev exec php -r 'echo bin2hex(random_bytes(16));'`), and clear it right
-  after the migration. Wrong tokens are rate limited (section 5).
+  after the migration. Wrong tokens are rate limited (section 6).
 - Use HTTPS only. The list codes in the URLs grant access to the lists. When
   `DEFAULT_URI` is an `https://` address, the release redirects every plain
   HTTP request to HTTPS.
-- Upload over SFTP or FTPS only (section 4): the upload carries
+- Upload over SFTP or FTPS only (section 5): the upload carries
   `.env.local.php`, and a modified `index.php` or `vendor/` file runs on the
   server with your rights.
 - Back up the database with the hoster's tool and `var/images` with the FTP

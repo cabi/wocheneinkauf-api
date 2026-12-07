@@ -1,5 +1,7 @@
 # Wocheneinkauf API
 
+[![CI](https://github.com/cabi/wocheneinkauf-api/actions/workflows/ci.yml/badge.svg)](https://github.com/cabi/wocheneinkauf-api/actions/workflows/ci.yml)
+
 Sync server for the Wocheneinkauf shopping-list app: a PHP 8.4 / Symfony 8.2
 port of the Python implementation, meant to serve the same
 mobile clients and the same operations setup.
@@ -151,3 +153,10 @@ through `POST {prefix}/setup/migrate`, protected by `WOCHENEINKAUF_SETUP_TOKEN`.
 
 Requirements for the hoster, the upload order, the first setup, updates,
 rollback and logs are described in [`docs/08-deployment.md`](docs/08-deployment.md).
+
+GitHub Actions deploys as well. Every push runs the tests and builds a release
+with dummy values. A pushed tag such as `v1.2.0` builds the release with the
+secrets of the production environment, uploads it over FTP and runs the
+migration. A manual run of the workflow Deploy with the target `null` is a dry
+run of both steps. See "Deployment with GitHub Actions" in
+[`docs/08-deployment.md`](docs/08-deployment.md).
