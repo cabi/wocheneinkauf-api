@@ -5,6 +5,9 @@ declare(strict_types=1);
 use App\Exception\SchemaOutdated;
 use App\Tests\ApiTestCase;
 use App\Tests\ApiResponse;
+use Monolog\Handler\TestHandler;
+use Monolog\Level;
+use Monolog\LogRecord;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
@@ -21,12 +24,14 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * - The endpoint exists only when WOCHENEINKAUF_SETUP_TOKEN is not empty.
  *   Without a token it answers 404 {"detail": "Not Found"}.
  * - A body {"token": "..."} with the wrong token, without a token or with a
- *   body that is not a JSON object answers 401 {"detail": "unauthorized"}.
+ *   body that is not a JSON object answers 401 {"detail": "unauthorized"} and is logged as a warning,
+ *   without the token and the address.
  * - The right token runs the pending migrations: 200 {"ok": true, "migrations":
  *   N}, N being the number of migrations that ran.
  * - A failing migration answers 500 {"detail": "migration failed"}.
- * - Every response carries Cache-Control: no-store. The endpoint is not rate
- *   limited.
+ * - Every response carries Cache-Control: no-store.
+ * - A wrong token counts in the not_found rate limit (WOCHENEINKAUF_RATE_NOT_FOUND_PER_MINUTE,
+ *   30 per client and minute): the 31st try in a minute answers 429 rate_limited.
  *
  * The tests run against the harness database: ApiTestCase::setUp() applies
  * tests/Support/schema.sql before every test. The success case drops every
@@ -129,6 +134,38 @@ final class SetupEndpointTestHelpers
         ApiTestCase::secondConnection()->executeStatement('DROP TABLE IF EXISTS '.self::VERSIONS);
         ApiTestCase::applySchema();
     }
+
+    /**
+     * The warning records of the test log handler: monolog.handler.main is a
+     * TestHandler (config/packages/monolog.yaml, when@test).
+     *
+     * The lookup goes through a callable and a parameter of type object, as
+     * tests/Unit/CleanupServiceTest.php does it: the Symfony rules of PHPStan read
+     * the dev container, where the service is private and a StreamHandler.
+     *
+     * @return list<LogRecord>
+     */
+    public static function warningRecords(): array
+    {
+        $get = ApiTestCase::serviceContainer()->get(...);
+
+        return self::warningsOf($get('monolog.handler.main'));
+    }
+
+    /**
+     * @return list<LogRecord>
+     */
+    private static function warningsOf(object $handler): array
+    {
+        if (! $handler instanceof TestHandler) {
+            ApiTestCase::fail(sprintf('monolog.handler.main is %s, expected %s (config/packages/monolog.yaml, when@test).', get_debug_type($handler), TestHandler::class));
+        }
+
+        return array_values(array_filter(
+            $handler->getRecords(),
+            static fn (LogRecord $record): bool => $record->level === Level::Warning,
+        ));
+    }
 }
 
 describe('setup endpoint', function (): void {
@@ -148,6 +185,55 @@ describe('setup endpoint', function (): void {
         ApiTestCase::assertStatusCode($response, 401);
         ApiTestCase::assertDetail($response, 'unauthorized');
         expect($response->headers['cache-control'] ?? null)->toBe('no-store');
+    });
+
+    it('logs a wrong token as a warning, without the token or the address', function (): void {
+        SetupEndpointTestHelpers::enable();
+
+        ApiTestCase::assertStatusCode(SetupEndpointTestHelpers::migrate(['token' => 'wrong-guess']), 401);
+
+        $warnings = SetupEndpointTestHelpers::warningRecords();
+        expect($warnings)->toHaveCount(1)
+            ->and($warnings[0]->message)->toBe('setup: migration request with a wrong token')
+            ->and(json_encode($warnings[0]))->not->toContain('wrong-guess')
+            ->and(json_encode($warnings[0]))->not->toContain('127.0.0.1');
+
+        // The right token adds no such record. Every request boots a fresh kernel, so the
+        // handler holds the records of this request alone; its migrations fail on the harness
+        // schema, which is an error record.
+        SetupEndpointTestHelpers::migrate(['token' => SetupEndpointTestHelpers::TOKEN]);
+
+        expect(SetupEndpointTestHelpers::warningRecords())->toBe([]);
+    });
+
+    it('counts wrong tokens in the not_found rate limit and lets the right token through under the limit', function (): void {
+        SetupEndpointTestHelpers::enable();
+        ApiTestCase::mockTime('2022-01-01 12:00:00');
+
+        try {
+            // The migrations are applied here, so the right token below has nothing left to run.
+            SetupEndpointTestHelpers::dropAllTables();
+            ApiTestCase::assertStatusCode(SetupEndpointTestHelpers::migrate(['token' => SetupEndpointTestHelpers::TOKEN]), 200);
+
+            // WOCHENEINKAUF_RATE_NOT_FOUND_PER_MINUTE is 30 in .env. The right token is not
+            // counted: after 29 wrong ones it still answers 200, and the 30th wrong one is the last allowed.
+            for ($try = 0; $try < 29; ++$try) {
+                ApiTestCase::assertStatusCode(SetupEndpointTestHelpers::migrate(['token' => 'wrong']), 401);
+            }
+
+            $response = SetupEndpointTestHelpers::migrate(['token' => SetupEndpointTestHelpers::TOKEN]);
+            ApiTestCase::assertStatusCode($response, 200);
+
+            // The 30th wrong token is the last one allowed, the 31st is refused.
+            ApiTestCase::assertStatusCode(SetupEndpointTestHelpers::migrate(['token' => 'wrong']), 401);
+
+            $limited = SetupEndpointTestHelpers::migrate(['token' => 'wrong']);
+            ApiTestCase::assertStatusCode($limited, 429);
+            ApiTestCase::assertDetail($limited, 'rate_limited');
+            expect($limited->headers['retry-after'] ?? null)->toMatch('/^[1-9][0-9]*$/');
+        } finally {
+            SetupEndpointTestHelpers::restoreHarness();
+        }
     });
 
     it('rejects a missing token and a body that is not a JSON object with a token', function (): void {

@@ -29,22 +29,32 @@ when@prod:
         handlers:
             main:
                 type: fingers_crossed
-                action_level: error
+                # info: the application's own records start at info (the cleanup result is one) and
+                # must reach the file; a fingers_crossed handler at a higher level buffered and
+                # dropped them unless something worse happened in the same request. The framework
+                # itself logs nothing below error in the prod environment without debug.
+                action_level: info
                 handler: nested
                 excluded_http_codes: [404, 405]
                 channels: ["!deprecation"]
                 buffer_size: 50 # How many messages should be saved? Prevent memory leaks
             nested:
-                type: stream
-                path: php://stderr
-                level: debug
+                # A file, not php://stderr: php-fpm discards the stderr of its workers unless the pool
+                # sets catch_workers_output=yes. Mode 0600: the records hold exception messages (shared hosts).
+                type: rotating_file
+                path: "%kernel.logs_dir%/%kernel.environment%.log"
+                max_files: 14
+                level: info
+                file_permission: 0600
                 formatter: monolog.formatter.json
             console:
                 type: console
                 process_psr_3_messages: false
                 channels: ["!event", "!doctrine"]
             deprecation:
-                type: stream
+                type: rotating_file
                 channels: [deprecation]
-                path: php://stderr
+                path: "%kernel.logs_dir%/%kernel.environment%-deprecation.log"
+                max_files: 14
+                file_permission: 0600
                 formatter: monolog.formatter.json
