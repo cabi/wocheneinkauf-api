@@ -87,7 +87,7 @@
             "bin/console cache:warmup --env=dev",
             "vendor/bin/phpstan analyse"
         ],
-        "phpmd": "vendor/bin/phpmd analyze src tests tools --format text --ruleset phpmd.xml",
+        "phpmd": "rm -rf /tmp/pdepend ~/.cache/pdepend && vendor/bin/phpmd analyze src tests tools --format text --ruleset phpmd.xml",
         "qa": [
             "@test",
             "@phpstan",
