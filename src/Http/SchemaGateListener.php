@@ -24,6 +24,9 @@ final readonly class SchemaGateListener
     /** The route that runs the migrations, so it must not be gated. */
     public const SETUP_ROUTE = 'setup_migrate';
 
+    /** Request attribute where the gate leaves its answer (bool), for the listeners of kernel.terminate. */
+    public const SCHEMA_CURRENT_ATTRIBUTE = '_schema_current';
+
     /** Routes of the web shell and its assets. */
     public const WEB_ROUTE_PREFIX = 'web_';
 
@@ -37,7 +40,6 @@ final readonly class SchemaGateListener
     public function __invoke(RequestEvent $event): void
     {
         // Sub-requests are left alone: the error page of the dev environment
-        // Sub-requests are left alone: the error page of the dev environment
         // repeats the failed route to render it. Answered requests (the
         // redirect from the bare prefix) need no database.
         if (! $event->isMainRequest() || ! $this->enabled || $event->hasResponse()) {
@@ -50,7 +52,10 @@ final readonly class SchemaGateListener
             return;
         }
 
-        if (! $this->schema->isCurrent()) {
+        $current = $this->schema->isCurrent();
+        $event->getRequest()->attributes->set(self::SCHEMA_CURRENT_ATTRIBUTE, $current);
+
+        if (! $current) {
             throw new SchemaOutdated();
         }
     }

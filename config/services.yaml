@@ -77,6 +77,22 @@ services:
             $bucketPool: '@app.rate_limit.bucket_pool'
         public: true
 
+    # The cleanup pass runs once per interval across all worker processes. The
+    # time of the last run is an item of this pool, in a row of the same
+    # rate_buckets table under its own namespace (App\Cleanup\CleanupSchedule).
+    # The item never expires, so pruning the rate limit pool leaves it alone. A
+    # pool of its own keeps the schedule independent of the rate limit storage.
+    app.cleanup.schedule_pool:
+        class: Symfony\Component\Cache\Adapter\DoctrineDbalAdapter
+        arguments:
+            $connOrDsn: '@doctrine.dbal.default_connection'
+            $namespace: cleanup
+            $options: { db_table: rate_buckets }
+
+    App\Cleanup\CleanupSchedule:
+        arguments:
+            $pool: '@app.cleanup.schedule_pool'
+
     # The rate limit key of a client is a hash that depends on the secret.
     # The rate limit key of a client is a hash of APP_SECRET and the IP key, so
     # that no IP address is stored in the table.

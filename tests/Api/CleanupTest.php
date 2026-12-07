@@ -26,7 +26,8 @@ use Symfony\Component\Clock\DatePoint;
  *
  * Python `cleanup.run_once(store, notifier, settings, now)` -> `App\Cleanup\CleanupService::runOnce(int $now): int`
  * (plan decision 10), taken from the test container. The terminate listener that
- * calls it never fires in the browser, so the tests call runOnce() themselves.
+ * calls it never fires in the browser, so the tests call runOnce() themselves;
+ * tests/Api/CleanupCadenceTest.php runs the listener by hand.
  *
  * "docs/01-spec.md" (section "Cleanup") has no Python twin: runOnce() also removes
  * expired bundles and transfer receipts older than an hour.

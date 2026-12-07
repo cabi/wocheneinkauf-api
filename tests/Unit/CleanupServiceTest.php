@@ -43,8 +43,9 @@ use Monolog\Level;
  * Python `cleanup.loop()` (test_cleanup.py:58) runs `run_once` at start, then every
  * CLEANUP_INTERVAL_MINUTES, and keeps running after an error. The PHP port is
  * `App\Cleanup\CleanupTerminateListener` (kernel.terminate), which runs the cleanup
- * only when enough time passed since the last run of this process. That gating is the
- * pure static function
+ * only when enough time passed since the last run of any worker process (the
+ * last run is kept in the database, see tests/Api/CleanupCadenceTest.php).
+ * That gating is the pure static function
  *
  *   CleanupTerminateListener::isDue(?int $lastRun, int $now, int $intervalSeconds): bool
  *
