@@ -41,6 +41,7 @@ The API and the web shell are mounted under `WOCHENEINKAUF_API_PREFIX` (default
 | `ddev composer phpstan`  | PHPStan level 10 + strict/deprecation/symfony/doctrine  |
 | `ddev composer phpmd`    | PHPMD with `phpmd.xml`                                  |
 | `ddev composer qa`       | all of the above                                        |
+| `make test-e2e`         | workflow tests against a running server, `tests/E2E`    |
 
 `composer phpstan` warms the Symfony container first, because
 `phpstan/phpstan-symfony` reads `var/cache/dev/App_KernelDevDebugContainer.xml`.
@@ -88,6 +89,15 @@ binding, and helper names must not start with `test`):
 - `mockTime(...)` freezes the clock (Symfony Clock), `secondConnection()` opens
   a second DBAL connection for concurrency tests, and `serviceContainer()` /
   `bootTestKernel()` expose the kernel services.
+
+`tests/E2E` is different: black-box workflow tests against a running server,
+bound to `E2ETestCase` (plain PHPUnit, `symfony/http-client`, no kernel). They
+run only with `--group e2e` and are skipped unless `WOCHENEINKAUF_E2E_URL` is
+set (base URL including the API prefix). `make test-e2e` points them at the
+staging project of `make release-stage`; `WOCHENEINKAUF_E2E_TOKEN` lets the
+first test run `POST /setup/migrate` when `/healthz` reports `schema_outdated`.
+The same suite passes against the Python original, which shows that the tests
+describe the original's behaviour.
 
 ## Web client
 
