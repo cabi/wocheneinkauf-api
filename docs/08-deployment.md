@@ -166,9 +166,10 @@ the buckets first:
 To check the rate limit across the php-fpm workers, add
 `WOCHENEINKAUF_RATE_WRITES_PER_MINUTE=3` to the `web_environment` list of
 `var/stage/.ddev/config.yaml`, restart the project
-(`ddev restart -p wocheneinkauf-api-stage`) and run
-`make test-e2e E2E_WRITE_LIMIT=3`: exactly 3 of 8 parallel writes must pass.
-Copy `deploy/stage/config.yaml` back afterwards.
+(`ddev restart wocheneinkauf-api-stage`) and run
+`make test-e2e E2E_WRITE_LIMIT=3 E2E_FILTER=parallel` (only the parallel
+case, the other cases need the normal limit): exactly 3 of 8 parallel writes
+must pass. Copy `deploy/stage/config.yaml` back afterwards.
 
 ## 4. Upload
 

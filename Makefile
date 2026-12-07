@@ -10,6 +10,7 @@ STAGE_PROJECT = wocheneinkauf-api-stage
 STAGE_URL = https://$(STAGE_PROJECT).ddev.site
 E2E_URL ?= $(STAGE_URL)
 E2E_WRITE_LIMIT ?=
+E2E_FILTER ?= ## optional --filter for the workflow tests (for example parallel)
 
 .DEFAULT_GOAL := help
 
@@ -42,7 +43,7 @@ test: ## Create the test database and run the test suite (Pest)
 
 test-e2e: ## Workflow tests over HTTP against a running server (E2E_URL, default: the staging project)
 	@token=$$(sed -n 's/^WOCHENEINKAUF_SETUP_TOKEN=//p' deploy/.env.production.local | sed -E "s/^(['\"])(.*)\1$$/\2/"); \
-	$(DDEV) exec "WOCHENEINKAUF_E2E_URL='$(E2E_URL)' WOCHENEINKAUF_E2E_TOKEN='$$token' WOCHENEINKAUF_E2E_WRITE_LIMIT='$(E2E_WRITE_LIMIT)' vendor/bin/pest --group e2e"
+	$(DDEV) exec "WOCHENEINKAUF_E2E_URL='$(E2E_URL)' WOCHENEINKAUF_E2E_TOKEN='$$token' WOCHENEINKAUF_E2E_WRITE_LIMIT='$(E2E_WRITE_LIMIT)' vendor/bin/pest --group e2e$(if $(E2E_FILTER), --filter '$(E2E_FILTER)',)"
 
 test-prepare: ## Create the test database
 	$(DDEV) composer test:prepare

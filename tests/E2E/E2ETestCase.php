@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\E2E;
 
 use PHPMD\Attribute\SuppressWarnings;
+use PHPMD\Rule\Design\ExcessiveClassComplexity;
 use PHPMD\Rule\Design\TooManyPublicMethods;
 use PHPMD\Rule\Naming\ShortMethodName;
 use PHPUnit\Framework\Assert;
@@ -28,6 +29,11 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * @phpstan-type Options array{json?: array<string, mixed>, raw?: string, query?: array<string, string>, headers?: array<string, string>, maxRedirects?: int}
  */
 #[Group('e2e')]
+/*
+ * The complexity comes from the typed readers, which fail the test with a
+ * message instead of raising a PHP error; every helper stays small.
+ */
+#[SuppressWarnings(ExcessiveClassComplexity::class)]
 #[SuppressWarnings(TooManyPublicMethods::class)]
 abstract class E2ETestCase extends TestCase
 {
