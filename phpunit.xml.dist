@@ -10,6 +10,11 @@
          bootstrap="tests/bootstrap.php"
          cacheDirectory=".phpunit.cache"
 >
+    <groups>
+        <exclude>
+            <group>e2e</group>
+        </exclude>
+    </groups>
     <php>
         <ini name="display_errors" value="1" />
         <ini name="error_reporting" value="-1" />

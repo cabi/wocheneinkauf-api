@@ -84,6 +84,7 @@
             "vendor/bin/pest"
         ],
         "test:prepare": "bin/console doctrine:database:create --if-not-exists --env=test",
+        "test:e2e": "vendor/bin/pest --group e2e",
         "phpstan": [
             "bin/console cache:warmup --env=dev",
             "vendor/bin/phpstan analyse"
