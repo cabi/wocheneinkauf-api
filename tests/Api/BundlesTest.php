@@ -284,4 +284,17 @@ describe('test_bundles.py', function (): void {
         $limited = ApiTestCase::request('GET', '/bundle', ['headers' => ApiTestCase::bundle(BundlesTestHelpers::randomCode())]);
         ApiTestCase::assertStatusCode($limited, 429);
     });
+
+    it('extra: bundle responses carry Cache-Control: no-store', function (): void {
+        [$listCodes] = BundlesTestHelpers::makeBundle(['C', 'D']);
+        [, $token] = BundlesTestHelpers::makeBundle(['A', 'B']);
+
+        $created = ApiTestCase::request('POST', '/bundles', ['json' => ['codes' => $listCodes]]);
+        ApiTestCase::assertStatusCode($created, 201);
+        $read = ApiTestCase::request('GET', '/bundle', ['headers' => ApiTestCase::bundle($token)]);
+        ApiTestCase::assertStatusCode($read, 200);
+
+        expect($created->headers['cache-control'] ?? null)->toBe('no-store')
+            ->and($read->headers['cache-control'] ?? null)->toBe('no-store');
+    });
 });

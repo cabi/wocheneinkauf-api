@@ -295,4 +295,27 @@ describe('test_api.py', function (): void {
         // no temp files left behind
         ApiTestCase::assertSame([$name, $thumbName], ImagesTestHelpers::files($code));
     });
+
+    it('extra: every image response carries X-Content-Type-Options: nosniff', function (): void {
+        $code = ApiTestCase::createList();
+        $item = ImagesTestHelpers::objects(ImagesTestHelpers::upload($code, 'Lasagne')['created'] ?? null)[0];
+        $photo = ImagesTestHelpers::photo($item);
+        $name = $photo['name'];
+        ApiTestCase::assertStatusCode(ImagesTestHelpers::putThumb($code, $photo['id'], ImagesTestHelpers::thumb()), 200);
+
+        // The whole file, the thumbnail, one range, several ranges, 416 and 400: all go through ImageResponse.
+        foreach ([
+            [[], [], 200],
+            [['size' => 'thumb'], [], 200],
+            [[], ['Range' => 'bytes=0-3'], 206],
+            [[], ['Range' => 'bytes=0-3,8-11'], 206],
+            [[], ['Range' => 'bytes=999999-'], 416],
+            [[], ['Range' => 'items=0-3'], 400],
+        ] as [$query, $range, $status]) {
+            $response = ApiTestCase::request('GET', "/images/$name", ['query' => $query, 'headers' => ApiTestCase::h($code) + $range]);
+
+            expect($response->status)->toBe($status)
+                ->and(ImagesTestHelpers::header($response, 'x-content-type-options'))->toBe('nosniff');
+        }
+    });
 });

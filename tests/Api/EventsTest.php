@@ -20,7 +20,11 @@ use Symfony\Component\Clock\Clock;
  * is "poll since the revision before the write, after the write": the poll must return
  * the next revision at once, long before the long-poll timeout. The timeout path runs
  * with WOCHENEINKAUF_LONG_POLL_SECONDS=1 (the Python test uses 0.2 s) and the clock is
- * real, because the poller sleeps for real.
+ * is real, because the poller sleeps for real.
+ *
+ * PHP only, no pytest twin: the caps on long polls that wait at once
+ * (App\Events\EventSlots). A cap is tested with its lock held from a second
+ * database connection, as the browser request is synchronous.
  *
  * Python `cleanup.run_once(store, notifier, settings, now)` -> `App\Cleanup\CleanupService::runOnce(int $now): int`
  * (plan decision 10), taken from the test container.
@@ -111,6 +115,49 @@ final class EventsTestHelpers
     {
         return ApiTestCase::request('GET', '/events', ['query' => ['since' => $since], 'headers' => ApiTestCase::h($code)]);
     }
+
+    /**
+     * A fresh list with one item, so that a poll since 0 returns at once. The
+     * list gets an id that no other test database uses: the lock names of the
+     * long poll caps are server-wide in MariaDB.
+     *
+     * @return array{code: string, id: int}
+     */
+    public static function pollableList(): array
+    {
+        $code = ApiTestCase::createList();
+
+        $other = ApiTestCase::secondConnection();
+        $id = $other->fetchOne('SELECT MAX(id) FROM lists');
+        ApiTestCase::assertIsInt($id);
+        // Before the item: items reference the id of their list.
+        $other->executeStatement('UPDATE lists SET id = id + 2000000000 WHERE id = ?', [$id]);
+
+        ApiTestCase::addItem('Milch', $code);
+
+        return ['code' => $code, 'id' => $id + 2000000000];
+    }
+
+    /**
+     * Holds the named lock from a second database connection while $while runs.
+     *
+     * @template T
+     *
+     * @param \Closure(): T $while
+     *
+     * @return T
+     */
+    public static function holding(string $name, \Closure $while): mixed
+    {
+        $other = ApiTestCase::secondConnection();
+        Assert::assertSame(1, $other->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => $name]), "Expected the lock $name to be free");
+
+        try {
+            return $while();
+        } finally {
+            $other->fetchOne('SELECT RELEASE_LOCK(:name)', ['name' => $name]);
+        }
+    }
 }
 
 describe('test_api.py', function (): void {
@@ -188,5 +235,81 @@ describe('test_api.py', function (): void {
         expect($poll->json)->toBe(['detail' => 'list_not_found']);
 
         ApiTestCase::assertStatusCode(ApiTestCase::request('GET', '/list', ['headers' => ApiTestCase::h($code)]), 404);
+    });
+
+    it('extra: a long poll over the per-list cap answers 429 at once', function (): void {
+        ApiTestCase::withEnv(['WOCHENEINKAUF_EVENTS_PER_LIST' => '1']);
+        ['code' => $code, 'id' => $id] = EventsTestHelpers::pollableList();
+
+        // The only slot of the list is taken: the poll must not wait for the long poll of 25 s.
+        $refused = EventsTestHelpers::holding("wek:events:list:$id:0", static function () use ($code): ApiResponse {
+            $started = microtime(true);
+            $response = EventsTestHelpers::poll($code, 0);
+            expect(microtime(true) - $started)->toBeLessThan(2);
+
+            return $response;
+        });
+
+        expect($refused->status)->toBe(429)
+            ->and($refused->json)->toBe(['detail' => 'rate_limited'])
+            ->and($refused->headers['retry-after'] ?? null)->toBe('5')
+            ->and($refused->headers['cache-control'] ?? null)->toBe('no-store');
+
+        // The slot is free again: the next poll is answered as usual.
+        expect(EventsTestHelpers::poll($code, 0)->json)->toBe(['revision' => 1]);
+    });
+
+
+    it('extra: a taken slot does not block the other slots of the list', function (): void {
+        ApiTestCase::withEnv(['WOCHENEINKAUF_EVENTS_PER_LIST' => '2']);
+        ['code' => $code, 'id' => $id] = EventsTestHelpers::pollableList();
+
+        // Another connection holds the first slot: the poll takes the second and is answered as usual.
+        $answered = EventsTestHelpers::holding("wek:events:list:$id:0", static function () use ($code): ApiResponse {
+            return EventsTestHelpers::poll($code, 0);
+        });
+
+        expect($answered->status)->toBe(200)
+            ->and($answered->json)->toBe(['revision' => 1]);
+    });
+    it('extra: the total cap counts all lists', function (): void {
+        ApiTestCase::withEnv(['WOCHENEINKAUF_EVENTS_PER_LIST' => '4', 'WOCHENEINKAUF_EVENTS_TOTAL' => '1']);
+        $list = EventsTestHelpers::pollableList();
+
+        // The only slot of the server is taken, by a poll of another list.
+        $refused = EventsTestHelpers::holding('wek:events:total:0', static fn (): ApiResponse => EventsTestHelpers::poll($list['code'], 0));
+
+        expect($refused->status)->toBe(429)
+            ->and($refused->json)->toBe(['detail' => 'rate_limited'])
+            ->and($refused->headers['retry-after'] ?? null)->toBe('5');
+
+        // The refused poll gave the slot of its own list back.
+        $other = ApiTestCase::secondConnection();
+        Assert::assertSame(1, $other->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => "wek:events:list:{$list['id']}:0"]));
+        $other->fetchOne('SELECT RELEASE_LOCK(:name)', ['name' => "wek:events:list:{$list['id']}:0"]);
+    });
+
+    it('extra: a finished poll releases its slot', function (): void {
+        ApiTestCase::withEnv(['WOCHENEINKAUF_EVENTS_PER_LIST' => '1', 'WOCHENEINKAUF_LONG_POLL_SECONDS' => '1']);
+        ['code' => $code, 'id' => $id] = EventsTestHelpers::pollableList();
+
+        // Two polls one after the other under a cap of one; the second waits for its timeout of 1 s.
+        expect(EventsTestHelpers::poll($code, 0)->json)->toBe(['revision' => 1]);
+        expect(EventsTestHelpers::poll($code, 1)->json)->toBe(['revision' => 1]);
+
+        $other = ApiTestCase::secondConnection();
+        Assert::assertSame(1, $other->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => "wek:events:list:$id:0"]), 'Expected the slot of the list to be free after the polls');
+        $other->fetchOne('SELECT RELEASE_LOCK(:name)', ['name' => "wek:events:list:$id:0"]);
+    });
+
+    it('extra: cap 0 means unlimited', function (): void {
+        ApiTestCase::withEnv(['WOCHENEINKAUF_EVENTS_PER_LIST' => '0']);
+        $list = EventsTestHelpers::pollableList();
+
+        // The slot that a cap of one would use is taken: a cap of 0 does not look at it.
+        $poll = EventsTestHelpers::holding("wek:events:list:{$list['id']}:0", static fn (): ApiResponse => EventsTestHelpers::poll($list['code'], 0));
+
+        expect($poll->status)->toBe(200)
+            ->and($poll->json)->toBe(['revision' => 1]);
     });
 });

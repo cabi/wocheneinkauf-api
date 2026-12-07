@@ -51,6 +51,8 @@ services:
                 WOCHENEINKAUF_API_URL: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_API_URL)%'
                 WOCHENEINKAUF_SHARE_URL: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_SHARE_URL)%'
                 WOCHENEINKAUF_LONG_POLL_SECONDS: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_LONG_POLL_SECONDS)%'
+                WOCHENEINKAUF_EVENTS_PER_LIST: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_EVENTS_PER_LIST)%'
+                WOCHENEINKAUF_EVENTS_TOTAL: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_EVENTS_TOTAL)%'
                 WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES)%'
                 WOCHENEINKAUF_CLEANUP_EMPTY_DAYS: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_CLEANUP_EMPTY_DAYS)%'
                 WOCHENEINKAUF_CLEANUP_IDLE_DAYS: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_CLEANUP_IDLE_DAYS)%'
@@ -67,6 +69,7 @@ services:
                 WOCHENEINKAUF_OPERATOR: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_OPERATOR)%'
                 WOCHENEINKAUF_CONTACT: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_CONTACT)%'
                 WOCHENEINKAUF_PRIVACY_FILE: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_PRIVACY_FILE)%'
+                DEFAULT_URI: '%env(default:wocheneinkauf.unset:DEFAULT_URI)%'
     # The kernel loads the notice at boot (App\Kernel::boot()), and a compiled container
     # hands out public services only.
     App\Privacy\PrivacyNoticeLoader:
@@ -130,6 +133,12 @@ services:
     App\RateLimit\ClientKeyHasher:
         arguments:
             $secret: '%kernel.secret%'
+    # The hint for an empty TRUSTED_PROXIES is muted in debug mode (the
+    # developer is the only visitor there).
+    App\Http\ProxyHintListener:
+        arguments:
+            $debug: '%kernel.debug%'
+
 # Tests create their schema with tests/Support/schema.sql and have no tracking
 # table, so the gate would refuse every request.
 when@test:

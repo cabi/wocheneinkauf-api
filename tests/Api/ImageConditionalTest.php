@@ -54,7 +54,8 @@ describe('app/main.py get_image', function (): void {
             ->and($response->headers['etag'] ?? null)->toMatch('/^"[0-9a-f]{32}"$/')
             ->and($response->headers['last-modified'] ?? null)
             ->toMatch('/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/')
-            ->and(\array_key_exists('x-content-type-options', $response->headers))->toBeFalse();
+            // PHP only: nosniff, which Starlette does not send.
+            ->and($response->headers['x-content-type-options'] ?? null)->toBe('nosniff');
     });
 
     it('sends the whole file although If-None-Match and If-Modified-Since ask for 304', function (): void {

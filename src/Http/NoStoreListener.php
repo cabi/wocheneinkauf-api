@@ -14,7 +14,8 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * Marks the responses that carry data of one list as private, so that no cache
  * stores them (app/main.py, middleware private_cache): every response under
  * the list, item, photo and event sections and every response to a request
- * that names a list in the X-Wocheneinkauf-List header.
+ * that names a list in the X-Wocheneinkauf-List header. The bundle sections
+ * follow the same rule in PHP only.
  */
 #[AsEventListener(event: KernelEvents::RESPONSE, priority: 8)]
 final readonly class NoStoreListener
@@ -22,8 +23,11 @@ final readonly class NoStoreListener
     /**
      * Path sections after the API prefix. "setup" has no Python counterpart: the
      * migration result and the errors of the setup route are not cacheable either.
+     * "bundles" and "bundle": the Python API sends no Cache-Control
+     * there, and a bundle token reads the lists without the list header, so a
+     * stored answer would be a stored copy of private data.
      */
-    private const PRIVATE_SECTIONS = ['lists', 'list', 'items', 'photos', 'images', 'events', 'setup'];
+    private const PRIVATE_SECTIONS = ['lists', 'list', 'items', 'photos', 'images', 'events', 'bundles', 'bundle', 'setup'];
 
     public function __construct(
         private Settings $settings,

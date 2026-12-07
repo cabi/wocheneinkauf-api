@@ -11,7 +11,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\HttpKernel\KernelEvents;
 
 /**
- * Answers two kinds of requests as the Python API does, because its routes
+ * Answers three kinds of requests as the Python API does, because its routes
  * differ from the PHP ones:
  *
  * - HEAD: no route of app/main.py and app/webclient.py lists HEAD, so a HEAD
@@ -22,6 +22,11 @@ use Symfony\Component\HttpKernel\KernelEvents;
  *   catch-all route of app/webclient.py takes the path and answers 404 to GET
  *   and 405 with GET to every other method. Every other trailing-slash path
  *   reaches the catch-all route here too and needs no rule.
+ * - The front controller in the URL, such as "/index.php/healthz": no Python
+ *   route has it, so the catch-all route answers 404 to GET and 405 with GET
+ *   to every other method. Apache hands such a request to PHP with the path
+ *   behind the front controller as the path info, and the router would find
+ *   the route of that path.
  */
 #[AsEventListener(event: KernelEvents::REQUEST, priority: 30)]
 final readonly class RouterParityListener
@@ -41,6 +46,14 @@ final readonly class RouterParityListener
 
         $request = $event->getRequest();
         if (self::REDIRECT_CONTROLLER === $request->attributes->get('_controller')) {
+            if (! $request->isMethod('GET')) {
+                throw new MethodNotAllowedHttpException(['GET'], 'Method Not Allowed');
+            }
+
+            throw new NotFoundHttpException('Not Found');
+        }
+
+        if (MatchingRoute::namesFrontController($request)) {
             if (! $request->isMethod('GET')) {
                 throw new MethodNotAllowedHttpException(['GET'], 'Method Not Allowed');
             }

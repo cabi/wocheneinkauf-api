@@ -40,10 +40,15 @@ final readonly class Settings
         public int $maxPersistentPhotos,
         public int $photoGraceMinutes,
         public int $bundleDays,
+        /** PHP only: long polls of /events that wait at once, per list and in total; 0 turns a cap off (App\Events\EventSlots). */
+        public int $eventsPerList,
+        public int $eventsTotal,
         public bool $privacy,
         public ?string $operator,
         public ?string $contact,
         public ?string $privacyFile,
+        /** PHP only: DEFAULT_URI of Symfony Router, the public address; its scheme decides on HSTS (App\Http\HstsListener). */
+        public ?string $defaultUri,
     ) {
     }
 }

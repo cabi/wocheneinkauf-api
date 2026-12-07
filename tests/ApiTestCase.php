@@ -113,6 +113,32 @@ abstract class ApiTestCase extends WebTestCase
     }
 
     /**
+     * A browser whose kernel runs without debug mode, as in production. The
+     * browser() client boots the kernel in debug mode.
+     *
+     * Boot the kernel with this method after withEnv(): the kernel reads the
+     * environment when it boots. ApiTestCase::request() then uses this browser.
+     */
+    public static function browserWithoutDebug(): KernelBrowser
+    {
+        // A kernel without debug mode reuses a compiled container and a compiled
+        // router without checking whether the sources changed, so both caches are
+        // removed here. Debug kernels of parallel test runs write the same router
+        // cache file from their current sources.
+        $cacheDir = dirname(__DIR__, 2).'/var/cache/test';
+        (new Filesystem())->remove([
+            $cacheDir.'/App_KernelTestContainer.php',
+            $cacheDir.'/url_matching_routes.php',
+            $cacheDir.'/url_matching_routes.php.meta',
+            $cacheDir.'/url_matching_routes.php.meta.json',
+        ]);
+
+        self::$client = self::createClient(['debug' => false, 'environment' => 'test']);
+
+        return self::$client;
+    }
+
+    /**
      * Performs one request and returns the decoded response. An empty
      * `json` array is sent as `{}` (an empty object), like the Python tests'
      * `json={}`; an empty PHP array would otherwise be encoded as `[]`.

@@ -6,6 +6,9 @@ framework:
     # An empty TRUSTED_PROXIES (the default in .env) trusts no proxy, so REMOTE_ADDR names the client.
     trusted_proxies: '%env(TRUSTED_PROXIES)%'
 
+    # PHP only: uvicorn ignores X-HTTP-Method-Override, Symfony honours it by default, and a
+    # POST with "X-HTTP-Method-Override: PATCH" then runs the PATCH route. [] turns the header off.
+    allowed_http_method_override: []
     # Note that the session will be started ONLY if you read or write from it.
     session:
         isolate_attributes: true

@@ -46,7 +46,9 @@ value is a leading path segment (`/prefix`), never with a trailing slash
 - **Auth:** none.
 - **Request:** none.
 - **Success:** `200` `{"ok": true}`.
-- **Errors:** none.
+- **Errors:** PHP only: `503` `{"detail": "document root must be public/"}` with
+  `Cache-Control: no-store` when the document root of the web server is not
+  `public/` (difference 17).
 - **Side effects:** none.
 - **Tests:** `tests/test_api.py::test_healthz`.
 - **Source:** `app/main.py:322-325`.
@@ -173,6 +175,8 @@ value is a leading path segment (`/prefix`), never with a trailing slash
   (`app/store.py:462-470`). A hash collision draws a new token, up to 3
   attempts; then `500` `{"detail": "could not create bundle"}`
   (`app/main.py:405-409`).
+- **Headers:** PHP only: `Cache-Control: no-store` on every response of this
+  route (difference 15).
 - **Errors:**
   - `422` `{"detail": "bundle_size"}` for fewer than 2 or more than 20
     distinct codes.
@@ -204,6 +208,8 @@ value is a leading path segment (`/prefix`), never with a trailing slash
   The payload is decrypted and each code is resolved against currently existing
   lists at read time; lists deleted since the bundle was created are omitted
   (`app/main.py:413-436`).
+- **Headers:** PHP only: `Cache-Control: no-store` on every response of this
+  route (difference 15).
 - **Errors:**
   - `404` `{"detail": "bundle_not_found"}` when the token is unknown, expired,
     undecryptable, or every list in it has been deleted; a miss consumes the
@@ -729,7 +735,10 @@ value is a leading path segment (`/prefix`), never with a trailing slash
   `Range` header gets `206` (one part or `multipart/byteranges`) or `416`,
   and `If-None-Match` and `If-Modified-Since` are ignored, so the file is
   sent again with `200` (`src/Photo/ImageResponse.php:11-21`,
-  `tests/Api/ImageConditionalTest.php:45-196`).
+  `tests/Api/ImageConditionalTest.php:45-197`).
+- **Headers:** PHP only: `X-Content-Type-Options: nosniff` on every response
+  that sends image bytes or answers a `Range` request: `200`, `206`, `400`
+  and `416` (difference 16).
 - **Errors:**
   - `400` `{"detail": "size must be full or thumb"}`.
   - `404` `{"detail": "image not found"}` for an unknown name or a file
@@ -756,6 +765,8 @@ value is a leading path segment (`/prefix`), never with a trailing slash
     while waiting (the waiter is woken, re-reads and finds no list;
     `app/notifier.py:20-58`, `app/main.py:713-725`).
   - `404`/`429` for an unknown code as usual.
+  - PHP only: `429` `{"detail": "rate_limited"}` with `Retry-After` when a cap
+    on open long polls is taken (difference 13).
 - **Side effects:** last-access touch; waiters are notified by every
   revision-bumping write of this list.
 - **Tests:** `tests/test_api.py::test_events_immediate_wake_and_timeout`,
@@ -818,6 +829,8 @@ needs a restart.
 | `WOCHENEINKAUF_API_URL` | empty | `null` in `GET /info` when unset, otherwise the value with the trailing slash stripped (`app/config.py:59-61`) |
 | `WOCHENEINKAUF_SHARE_URL` | empty | `null` in `GET /info` when unset, otherwise the value with the trailing slash stripped |
 | `WOCHENEINKAUF_LONG_POLL_SECONDS` | `25` | integer ≥ 1 |
+| `WOCHENEINKAUF_EVENTS_PER_LIST` | `4` | PHP only: long polls waiting at once per list before `429`; 0 disables the cap |
+| `WOCHENEINKAUF_EVENTS_TOTAL` | `0` | PHP only: long polls waiting at once over all lists before `429`; 0 disables the cap |
 | `WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES` | `60` | integer ≥ 1 |
 | `WOCHENEINKAUF_CLEANUP_EMPTY_DAYS` | `30` | 0 disables the rule |
 | `WOCHENEINKAUF_CLEANUP_IDLE_DAYS` | `90` | 0 disables the rule |
@@ -1104,14 +1117,20 @@ MariaDB 10.11, served behind Apache with PHP-FPM. Mapping decisions:
 - Long-poll wake-up: PHP has no in-process notifier across FPM workers, so
   `GET /events` polls the list revision in the database about once per
   second until the deadline.
+  Open long polls are capped on top, because each one holds a PHP worker
+  (difference 13).
 - Rate limits use the port's own continuous token bucket, the algorithm of
   `app/ratelimit.py:21-52`, in `src/RateLimit/ContinuousBucketLimiter.php:38-80`.
   The bucket state lives in a Symfony cache pool over the `rate_buckets` table,
   under a key that is the salted hash of the client address
-  (`config/services.yaml:92-104`, `src/RateLimit/ClientKeyHasher.php:50-54`).
+  (`config/services.yaml:95-107`, `src/RateLimit/ClientKeyHasher.php:50-54`).
   PHP-FPM workers run in parallel, so hit() takes its bucket under a MariaDB
   named lock (`src/RateLimit/BucketLock.php`); Python needs none, because
   its server is one single-threaded process.
+- PHP only: with an empty `TRUSTED_PROXIES` and a request from a private
+  address, the port logs one warning per PHP process, because all visitors
+  then share one rate-limit bucket (`src/Http/ProxyHintListener.php`,
+  `tests/Api/ProxyHintTest.php:55-99`, docs/08-deployment.md, section 1).
 - Pest replaces pytest; the test names listed in this spec are the acceptance
   map for the port. The Python CLI is out of scope for the port.
 
@@ -1124,21 +1143,34 @@ implementations:
 - A path with a trailing slash fits the web catch-all only
   (`app/webclient.py:46-56,62-70`): `GET` answers `404` `{"detail": "Not Found"}`
   without the security headers and without `Cache-Control`, unless the first
-  path section is a private one; every other method answers `405` with
+  path section is a private one (`bundle` in the port only, difference 15);
+  every other method answers `405` with
   `Allow: GET`. The router of the port would redirect to the route without the
   slash instead where that is a route (`P/healthz/`), which
   `src/Http/RouterParityListener.php:43-49` answers for
-  (`tests/Api/RouterParityTest.php:51-73`).
+  (`tests/Api/RouterParityTest.php:51-74`).
 - The route a path fits is looked up on the decoded path, as Starlette does:
   `/items%2F1` is `/items/1`, and the private sections are read from the
   decoded path too (`src/Http/MatchingRoute.php:27`,
-  `src/Http/NoStoreListener.php:47`, `tests/Api/RouterParityTest.php:75-107`).
+  `src/Http/NoStoreListener.php:51`, `tests/Api/RouterParityTest.php:76-108`).
 - No route of `app/main.py` lists `HEAD` (`app/main.py:321-712`), so `HEAD`
   answers `405` with an `Allow` header and an empty body
-  (`src/Http/RouterParityListener.php:51-56`, `tests/Api/RouterParityTest.php:75-107`).
+  (`src/Http/RouterParityListener.php:51-56`, `tests/Api/RouterParityTest.php:76-108`).
   Every `405` carries `Allow` with
   the methods of the first route the path fits
   (`src/Http/ApiErrorListener.php:38-44`).
+- `X-HTTP-Method-Override` changes nothing, as in the Python service: the
+  method of the request line decides, so a `POST` with
+  `X-HTTP-Method-Override: PATCH` answers `405` where only `PATCH` is routed
+  (`config/packages/framework.yaml`, `tests/Api/RouterParityTest.php:179-192`).
+- The front controller in the URL is no route, as in the Python service: a
+  request to `/index.php/healthz` or `/index.php` answers `404` `Not Found`
+  to `GET` and `405` with `Allow: GET` to every other method, whatever is
+  behind it, because only the catch-all route of `app/webclient.py:46` fits
+  such a path. Apache hands the request to PHP with the path behind the
+  front controller as the path info
+  (`src/Http/RouterParityListener.php`, `src/Http/MatchingRoute.php`,
+  `tests/Api/RouterParityTest.php`).
 - A list code is normalised like `codes.normalize` (`app/codes.py:31-36`) for
   the two ways it arrives: in the text of a JSON body or URL path every
   whitespace of Python's `str.split()` is ignored and bytes that are no UTF-8
@@ -1147,16 +1179,17 @@ implementations:
   and `0xA0` (`src/Codes/CodeNormalizer.php:33-56`,
   `tests/Unit/CodesTest.php:90-111`).
 - Responses that get no `Cache-Control` header in Python get none in the
-  port: `GET /healthz`, `/info`, `/words`, `/privacy`, `GET /bundle`,
-  `POST /bundles` and the catch-all `404` outside the private sections. The
-  middleware of `app/webclient.py:62-70` adds `no-store` only to
+  port: `GET /healthz` (outside the `503` of difference 17), `/info`,
+  `/words`, `/privacy` and the catch-all `404` outside the private sections.
+  The middleware of `app/webclient.py:62-70` adds `no-store` only to
   API-looking paths, and the port removes the `Cache-Control` value that
   Symfony computes for a response without one
   (`src/Http/FrameworkDefaultsListener.php:36,43-45`,
-  `tests/Api/ResponseHeadersTest.php:48-68`).
+  `tests/Api/ResponseHeadersTest.php:48-59`). The two bundle routes answer
+  `no-store` in the port only (difference 15).
 - `GET P` (the prefix without trailing slash) answers `308` with an empty
   body (`app/webclient.py:40-44`, `src/Web/PrefixRedirectListener.php:35-43`,
-  `tests/Api/ResponseHeadersTest.php:87-104`).
+  `tests/Api/ResponseHeadersTest.php:92-109`).
 - `GET /privacy?lang[]=de` is a list value, which counts as absent, so the
   language is picked from `Accept-Language` (`app/main.py:345-347`,
   `src/Controller/PrivacyController.php:32-36`,
@@ -1183,12 +1216,12 @@ and state transition is identical:
 3. Rate-limit buckets survive restarts: the port keeps them in the
    `rate_buckets` table, under a salted hash of the client address, while
    the Python buckets are in-memory and reset on restart
-   (`config/services.yaml:92-104,128-132`, `src/RateLimit/ClientKeyHasher.php:50-54`).
+   (`config/services.yaml:95-107,128-132`, `src/RateLimit/ClientKeyHasher.php:50-54`).
 4. Cleanup cadence: the Python server runs one cleanup loop at startup and
    then per interval. The port runs the pass after a response through
    `kernel.terminate`, at most once per interval across all worker
    processes, with the time of the last pass in a row of the `rate_buckets`
-   table (`config/services.yaml:112-126`). No cron job is needed, and no pass
+   table (`config/services.yaml:115-129`). No cron job is needed, and no pass
    runs while a migration is pending
    (`src/Cleanup/CleanupTerminateListener.php:15-27`).
 5. Migrations do not run at startup. The route `POST P/setup/migrate`
@@ -1207,7 +1240,7 @@ and state transition is identical:
    (`src/Photo/ImageResponse.php:18-20,40`).
 8. An integer beyond 64 bits answers `422` with the detail
    `<loc>: Unable to parse input string as an integer, exceeded maximum size`
-   (`src/Http/RequestParams.php:32-37,91-104`,
+   (`src/Http/RequestParams.php:33-38,91-104`,
    `tests/Api/LaxJsonTest.php:256-273`). Python accepts such an integer in a
    query (`GET /events` with a 23-digit `since` answers `200`) and fails
    with `500` for one in a path or a body.
@@ -1228,6 +1261,39 @@ and state transition is identical:
     `X-Robots-Tag: noindex`, which Symfony adds when the kernel runs with
     debug on
     (`vendor/symfony/http-kernel/EventListener/DisallowRobotsIndexingListener.php:27-32`).
+13. Open long polls are capped (PHP only). Each waiting poll of `GET /events`
+    holds a PHP worker, so a poll above `WOCHENEINKAUF_EVENTS_PER_LIST` per
+    list or `WOCHENEINKAUF_EVENTS_TOTAL` over all lists (default 4 and 0,
+    which turns the total cap off) answers `429`
+    `{"detail": "rate_limited"}` at once, with a `Retry-After` of a fifth of
+    `WOCHENEINKAUF_LONG_POLL_SECONDS` (5 seconds by default). The caps count
+    locks in the database, so they hold across all PHP workers
+    (`src/Events/EventSlots.php`, `src/Controller/EventsController.php`,
+    `tests/Api/EventsTest.php:239-299`).
+14. A string query parameter with bytes that are not UTF-8 answers `422`
+    `{"detail": "query.<name>: Input should be a valid string"}`, the rule of
+    difference 9 for bodies. Python replaces such bytes with U+FFFD and
+    answers `200` (read from its libraries, not run); the port answered `500`
+    for some of them (`src/Http/RequestParams.php`,
+    `tests/Api/QueryStringEncodingTest.php:16-31`).
+15. `POST /bundles` and `GET /bundle` send `Cache-Control: no-store` on every
+    response. Python sends none there, and a bundle token reads list names
+    and codes without the list header, so a stored answer would be a stored
+    copy of private data (`src/Http/NoStoreListener.php`,
+    `tests/Api/BundlesTest.php:288-299`).
+16. The image responses of `GET /images/{name}` send
+    `X-Content-Type-Options: nosniff`: `200`, `206`, `400` and `416` of a
+    `Range` request (`src/Photo/ImageResponse.php`, `tests/Api/ImagesTest.php:299-320`).
+17. `GET /healthz` answers `503` `{"detail": "document root must be public/"}`
+    when the document root of the web server is not `public/`, so that the
+    health check of a deployment fails while the server reaches the
+    application through a wrong document root
+    (`src/Controller/HealthzController.php`, `tests/Api/HealthTest.php:25-46`).
+18. While `DEFAULT_URI` is an `https` address, every response over HTTPS
+    carries `Strict-Transport-Security: max-age=31536000`. `DEFAULT_URI` is
+    the variable of Symfony Router and has no `WOCHENEINKAUF_` prefix; the
+    release build adds the redirect from plain HTTP for the same setting
+    (`src/Http/HstsListener.php`, `tests/Api/HstsTest.php:8-39`).
 
 ## Error catalogue
 
@@ -1273,6 +1339,9 @@ with file and line (`app/` = the Python reference implementation).
 | 500 | `Internal Server Error` | any unhandled exception | framework default: plain text in Python, the JSON body `{"detail": "Internal Server Error"}` in the port (difference 11) |
 | 503 | HTML page | web build missing | `app/webclient.py:28-32` |
 | 503 | `schema_outdated` | PHP target only: migrations pending on a fresh deploy | portability decision, no Python origin |
+| 422 | `<loc>: Input should be a valid string` | PHP target only: a string query parameter with bytes that are not UTF-8 (`POST /photos`, difference 14) | portability decision, no Python origin |
+| 429 | `rate_limited` | PHP target only: a cap on open long polls of `GET /events` is taken (with `Retry-After` header, difference 13) | portability decision, no Python origin |
+| 503 | `document root must be public/` | PHP target only: the web server reaches the application through a document root other than `public/` (difference 17) | portability decision, no Python origin |
 
 ## Source and test index
 

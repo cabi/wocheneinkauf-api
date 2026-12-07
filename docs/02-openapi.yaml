@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Wocheneinkauf API
   version: 0.0.1
-  description: Normative wire contract of the existing FastAPI service. P is WOCHENEINKAUF_API_PREFIX. Extra body fields and unknown query parameters are ignored. Integer fields also accept true and false, a whole float and a numeric string such as "5" or "5_000"; boolean fields accept the strings true, false, 1, 0, on, off, yes, no, t, f, y and n in any case, and in a JSON body also the numbers 1, 0, 1.0 and 0.0 (pydantic lax mode, app/main.py:83-148). The schemas do not limit lengths; the handlers truncate an author and answer 400 for a too long text or note.
+  description: Normative wire contract of the existing FastAPI service. P is WOCHENEINKAUF_API_PREFIX. Extra body fields and unknown query parameters are ignored. Integer fields also accept true and false, a whole float and a numeric string such as "5" or "5_000"; boolean fields accept the strings true, false, 1, 0, on, off, yes, no, t, f, y and n in any case, and in a JSON body also the numbers 1, 0, 1.0 and 0.0 (pydantic lax mode, app/main.py:83-148). The schemas do not limit lengths; the handlers truncate an author and answer 400 for a too long text or note. The header X-HTTP-Method-Override is ignored, the method of the request line decides. PHP target only, every response over HTTPS carries Strict-Transport-Security while DEFAULT_URI is an https address (docs/01-spec.md, difference 18).
 servers:
   - url: /
 paths:
@@ -22,7 +22,14 @@ paths:
     get:
       operationId: healthz
       responses:
-        '200': {description: OK, content: {application/json: {schema: {type: object, required: [ok], properties: {ok: {const: true}}}, example: {ok: true}}}}
+        '200':
+          description: OK
+          headers: {Strict-Transport-Security: {$ref: '#/components/headers/Hsts'}}
+          content: {application/json: {schema: {type: object, required: [ok], properties: {ok: {const: true}}}, example: {ok: true}}}
+        '503':
+          description: 'PHP target only: the document root of the web server is not public/ (docs/01-spec.md, difference 17).'
+          headers: {Cache-Control: {$ref: '#/components/headers/NoStore'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'document root must be public/'}}}
   /info:
     get:
       operationId: info
@@ -40,7 +47,7 @@ paths:
       responses:
         '200':
           description: Rendered Markdown
-          headers: {Vary: {schema: {type: string}, example: Accept-Language}}
+          headers: {Vary: {schema: {type: string}, example: Accept-Language}, Strict-Transport-Security: {$ref: '#/components/headers/Hsts'}}
           content:
             text/markdown:
               schema: {type: string}
@@ -61,7 +68,7 @@ paths:
       operationId: createBundle
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/BundleIn'}, example: {codes: ['0123456789abcdefghijklm', '0123456789abcdefghijklx']}}}}
       responses:
-        '201': {description: Bundle created, content: {application/json: {schema: {$ref: '#/components/schemas/BundleCreated'}, example: {token: '$$TOKEN_AFITU0FCJ775:L$$'}}}}
+        '201': {description: Bundle created, headers: {Cache-Control: {$ref: '#/components/headers/NoStore'}, Strict-Transport-Security: {$ref: '#/components/headers/Hsts'}}, content: {application/json: {schema: {$ref: '#/components/schemas/BundleCreated'}, example: {token: '$$TOKEN_AFITU0FCJ775:L$$'}}}}
         '404': {$ref: '#/components/responses/ListNotFound'}
         '422': {$ref: '#/components/responses/BundleSize'}
         '429': {$ref: '#/components/responses/RateLimited'}
@@ -71,7 +78,7 @@ paths:
       operationId: getBundle
       security: [{bundle: []}]
       responses:
-        '200': {description: Existing lists in bundle order, content: {application/json: {schema: {$ref: '#/components/schemas/BundleResolved'}, example: {lists: [{code: '0123 4567 89ab cdef ghij kl', name: Groceries}]}}}}
+        '200': {description: Existing lists in bundle order, headers: {Cache-Control: {$ref: '#/components/headers/NoStore'}, Strict-Transport-Security: {$ref: '#/components/headers/Hsts'}}, content: {application/json: {schema: {$ref: '#/components/schemas/BundleResolved'}, example: {lists: [{code: '0123 4567 89ab cdef ghij kl', name: Groceries}]}}}}
         '404': {$ref: '#/components/responses/BundleNotFound'}
         '429': {$ref: '#/components/responses/RateLimited'}
   /list:
@@ -238,6 +245,8 @@ paths:
           description: JPEG file, sent like a Starlette FileResponse. ETag, Last-Modified and Accept-Ranges are set; If-None-Match and If-Modified-Since are ignored, so the file is always sent again.
           headers:
             Cache-Control: {schema: {type: string}, example: no-store}
+            X-Content-Type-Options: {$ref: '#/components/headers/Nosniff'}
+            Strict-Transport-Security: {$ref: '#/components/headers/Hsts'}
             ETag: {schema: {type: string}, example: '"0123456789abcdef0123456789abcdef"'}
             Last-Modified: {schema: {type: string}, example: 'Sun, 06 Dec 2026 12:00:00 GMT'}
             Accept-Ranges: {schema: {type: string}, example: bytes}
@@ -247,11 +256,14 @@ paths:
           headers:
             Content-Range: {schema: {type: string}, example: 'bytes 0-3/64'}
             Cache-Control: {schema: {type: string}, example: no-store}
+            X-Content-Type-Options: {$ref: '#/components/headers/Nosniff'}
+            Strict-Transport-Security: {$ref: '#/components/headers/Hsts'}
           content: {image/jpeg: {schema: {type: string, format: binary}}}
         '416':
           description: 'Range not satisfiable: empty body with Content-Range: bytes */<size>, without ETag.'
           headers:
             Content-Range: {schema: {type: string}, example: 'bytes */64'}
+            X-Content-Type-Options: {$ref: '#/components/headers/Nosniff'}
           content: {text/plain: {schema: {type: string}, example: ''}}
         '400': {$ref: '#/components/responses/SizeBad'}
         '404': {$ref: '#/components/responses/ImageNotFound'}
@@ -272,8 +284,17 @@ components:
     targetList: {type: apiKey, in: header, name: X-Wocheneinkauf-Target-List}
   headers:
     SecurityHeaders:
-      description: CSP, Referrer-Policy, X-Content-Type-Options, Cache-Control.
+      description: CSP, Referrer-Policy, X-Content-Type-Options, Cache-Control. PHP target only, Strict-Transport-Security while DEFAULT_URI is an https address (docs/01-spec.md, difference 18).
       schema: {type: string}
+    NoStore:
+      description: Cache-Control of the responses that carry list data (app/webclient.py:62-70). PHP target only, on the two bundle routes and on the 503 of /healthz as well (docs/01-spec.md, differences 15 and 17).
+      schema: {type: string, example: no-store}
+    Nosniff:
+      description: X-Content-Type-Options, PHP target only. On every response of /images/{name} that sends image bytes or answers a Range request (docs/01-spec.md, difference 16).
+      schema: {type: string, example: nosniff}
+    Hsts:
+      description: Strict-Transport-Security, PHP target only. On every response over HTTPS while DEFAULT_URI is an https address (docs/01-spec.md, difference 18).
+      schema: {type: string, example: max-age=31536000}
   parameters:
     Lang: {in: query, name: lang, schema: {type: string, description: 'de or en; any other value falls back to Accept-Language (app/main.py:345-347)'}}
     ItemId: {in: path, name: item_id, required: true, schema: {type: integer, description: 'Any integer; an unknown id answers 404 (app/main.py:771-777)'}}
@@ -319,7 +340,7 @@ components:
     UndoResult: {type: object, required: [ok], properties: {ok: {const: true}}}
     ClearDoneResult: {type: object, required: [ok, removed, revision], properties: {ok: {const: true}, removed: {type: integer, minimum: 0}, revision: {type: integer}}}
   responses:
-    Validation: {description: 'Pydantic validation error: FastAPI sends the array of all errors, the PHP port one string "<loc>: <msg>" with the first error. Extra fields are never validated. (docs/01-spec.md, difference 10)', content: {application/json: {schema: {type: object}, example: {detail: [{loc: [body, name], msg: Field required, type: missing}]}}}}
+    Validation: {description: 'Pydantic validation error: FastAPI sends the array of all errors, the PHP port one string "<loc>: <msg>" with the first error. Extra fields are never validated. (docs/01-spec.md, difference 10). The PHP port also answers 422 "<loc>: Input should be a valid string" for a string query parameter with bytes that are not UTF-8 (docs/01-spec.md, difference 14)', content: {application/json: {schema: {type: object}, example: {detail: [{loc: [body, name], msg: Field required, type: missing}]}}}}
     NameBad: {description: Invalid name, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'name must be 1-60 characters'}}}}
     BadInput:
       description: Invalid domain input
@@ -353,6 +374,6 @@ components:
     JpegExpected: {description: JPEG signature required, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: JPEG expected}}}}
     SizeBad: {description: Invalid size, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: size must be full or thumb}}}}
     TransferNotFound: {description: 'Receipt, item or target absent', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, examples: {receipt: {value: {detail: transfer_not_found}}, item: {value: {detail: item not found}}, list: {value: {detail: list_not_found}}, target: {value: {detail: transfer_target_not_found}}}}}}
-    RateLimited: {description: Rate limit exceeded, headers: {Retry-After: {schema: {type: integer, minimum: 1}, required: true}}, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: rate_limited}}}}
+    RateLimited: {description: 'Rate limit exceeded, or PHP target only: a cap on the long polls of GET /events that wait at once is taken (docs/01-spec.md, difference 13)', headers: {Retry-After: {schema: {type: integer, minimum: 1}, required: true}}, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: rate_limited}}}}
     CreateListFailed: {description: Code generation failed after 3 collisions, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: could not create list}}}}
     CreateBundleFailed: {description: Token generation failed after 3 collisions, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: could not create bundle}}}}

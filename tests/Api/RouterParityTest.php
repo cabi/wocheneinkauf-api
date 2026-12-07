@@ -28,7 +28,7 @@ function expectCatchAllNotFound(string $path): void
 
     $urlPath = explode('?', $path, 2)[0];
     $section = strtolower(explode('/', ltrim($urlPath, '/'))[0]);
-    $private = \in_array($section, ['lists', 'list', 'items', 'photos', 'images', 'events'], true);
+    $private = \in_array($section, ['lists', 'list', 'items', 'photos', 'images', 'events', 'bundles', 'bundle'], true);
 
     expect($response->status)->toBe(404)
         ->and($response->raw)->toBe('{"detail":"Not Found"}')
@@ -51,13 +51,14 @@ function expectHeadRejected(string $path, string $allow, ?string $cacheControl =
 describe('router parity', function (): void {
     describe('trailing slash (F001)', function (): void {
         it('extra: answers 404 Not Found without Cache-Control where the Python API has no no-store (webclient.py:46)', function (): void {
-            foreach (['/healthz/', '/privacy/', '/info/', '/words/', '/bundle/', '/docs.json/', '/healthz%2F'] as $path) {
+            foreach (['/healthz/', '/privacy/', '/info/', '/words/', '/docs.json/', '/healthz%2F'] as $path) {
                 expectCatchAllNotFound($path);
             }
         });
 
         it('extra: answers 404 Not Found with Cache-Control no-store for the private sections (webclient.py:62)', function (): void {
-            foreach (['/list/', '/events/', '/list/?x=1', '/images/abc.jpg/'] as $path) {
+            // PHP only: the bundle sections are private as well.
+            foreach (['/list/', '/events/', '/list/?x=1', '/images/abc.jpg/', '/bundle/'] as $path) {
                 expectCatchAllNotFound($path);
             }
             // HEAD answers with an empty body, as to every request.
@@ -80,7 +81,6 @@ describe('router parity', function (): void {
             expectHeadRejected('/healthz', 'GET');
             expectHeadRejected('/info', 'GET');
             expectHeadRejected('/privacy', 'GET');
-            expectHeadRejected('/bundle', 'GET');
             expectHeadRejected('/', 'GET');
             expectHeadRejected('/nonexistent', 'GET');
             expectHeadRejected('/assets/nope.js', 'GET');
@@ -90,6 +90,7 @@ describe('router parity', function (): void {
             // GET and PATCH both fit /list; the first one (GET) is named, as in app/main.py.
             expectHeadRejected('/list', 'GET', 'no-store');
             expectHeadRejected('/list/', 'GET', 'no-store');
+            expectHeadRejected('/bundle', 'GET', 'no-store');
             expectHeadRejected('/events', 'GET', 'no-store');
             expectHeadRejected('/lists', 'POST', 'no-store');
             expectHeadRejected('/items', 'POST', 'no-store');
@@ -160,6 +161,38 @@ describe('router parity', function (): void {
                 ->and($response->raw)->toBe('{"detail":"Method Not Allowed"}')
                 ->and($response->headers['allow'] ?? null)->toBe('GET')
                 ->and($response->headers['cache-control'] ?? null)->toBe('no-store');
+        });
+
+        it('extra: the front controller in the URL is no route: /index.php/healthz answers 404, other methods 405 Allow GET', function (): void {
+            // Apache hands "/index.php/healthz" to PHP with the path info "/healthz"; REQUEST_URI keeps the original.
+            $response = ApiTestCase::request('GET', '/healthz', ['server' => ['PHP_SELF' => '/index.php/healthz']]);
+            expect($response->status)->toBe(404)
+                ->and($response->raw)->toBe('{"detail":"Not Found"}')
+                ->and($response->headers)->not->toHaveKey('cache-control');
+
+            $post = ApiTestCase::request('POST', '/lists', ['server' => ['PHP_SELF' => '/index.php/lists']]);
+            expect($post->status)->toBe(405)
+                ->and($post->raw)->toBe('{"detail":"Method Not Allowed"}')
+                ->and($post->headers['allow'] ?? null)->toBe('GET');
+
+            // Under Apache PHP_SELF is "/index.php" for every request: that alone is no such path.
+            $plain = ApiTestCase::request('GET', '/healthz', ['server' => ['PHP_SELF' => '/index.php']]);
+            expect($plain->status)->toBe(200);
+        });
+
+        it('extra: ignores X-HTTP-Method-Override, as uvicorn does: a POST stays a POST', function (): void {
+            // With the override, PATCH /items/1 would run and answer 404 for the missing list.
+            $response = ApiTestCase::request('POST', '/items/1', ['headers' => ['X-HTTP-Method-Override' => 'PATCH']]);
+            expect($response->status)->toBe(405)
+                ->and($response->raw)->toBe('{"detail":"Method Not Allowed"}')
+                ->and($response->headers['allow'] ?? null)->toBe('PATCH')
+                ->and($response->headers['cache-control'] ?? null)->toBe('no-store');
+
+            $plain = ApiTestCase::request('POST', '/list');
+            $overridden = ApiTestCase::request('POST', '/list', ['headers' => ['X-HTTP-Method-Override' => 'PATCH']]);
+            expect($overridden->status)->toBe(405)
+                ->and($overridden->raw)->toBe($plain->raw)
+                ->and($overridden->headers['allow'] ?? null)->toBe($plain->headers['allow'] ?? null);
         });
     });
 });

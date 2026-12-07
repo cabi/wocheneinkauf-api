@@ -18,6 +18,7 @@ use Symfony\Component\HttpFoundation\Request;
  * - ?int $name = null is an optional query parameter; null when absent.
  * - bool $name = false is a query parameter; the PHP default when absent.
  * - string $name = 'x' and ?string $name = null are query parameters, passed on as they are.
+ *   Bytes that are not UTF-8 fail with "Input should be a valid string".
  *
  * A parsed value replaces the request attribute of the parameter's name (the
  * string of the path), so the RequestAttributeValueResolver passes it on. A
@@ -77,7 +78,7 @@ final class RequestParams
         $request->attributes->set($name, match ($type->getName()) {
             'int' => self::integer($raw, $location),
             'bool' => self::boolean($raw, $location),
-            default => $raw,
+            default => self::text($raw, $location, $fromPath),
         });
     }
 
@@ -127,5 +128,21 @@ final class RequestParams
             'false', '0', 'f', 'no', 'off', 'n' => false,
             default => throw new ValidationFailed("$location: Input should be a valid boolean, unable to interpret input"),
         };
+    }
+
+    /**
+     * A string parameter, as pydantic reads it: text. Starlette replaces bytes
+     * of the query string that are not UTF-8 with U+FFFD, PHP keeps them, and
+     * such a value failed the SQL statement (500) or was stored as "?".
+     * A path placeholder needs no check: a path with such bytes matches no
+     * route and is a 404.
+     */
+    private static function text(string $raw, string $location, bool $fromPath): string
+    {
+        if (!$fromPath && preg_match('//u', $raw) !== 1) {
+            throw new ValidationFailed("$location: Input should be a valid string");
+        }
+
+        return $raw;
     }
 }

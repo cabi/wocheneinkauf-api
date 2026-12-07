@@ -34,7 +34,9 @@ use App\Tests\ApiTestCase;
  * shareUrl, longPollSeconds, cleanupIntervalMinutes, cleanupEmptyDays, cleanupIdleDays,
  * rateCreatePerHour, rateCreatePerDay, rateWritesPerMinute, ratePhotosPerHour,
  * rateNotFoundPerMinute, rateBundlesPerHour, maxPersistentPhotos, photoGraceMinutes, bundleDays,
- * privacy, operator, contact, privacyFile.
+ * privacy, operator, contact, privacyFile. Two settings have no Python field: eventsPerList and
+ * eventsTotal (the caps of App\Events\EventSlots, PHP only) and defaultUri (DEFAULT_URI, the
+ * public address that Symfony Router sets, which decides on HSTS).
  *
  * Differences that the port forces:
  *
@@ -159,10 +161,13 @@ describe('test_config.py', function (): void {
             ->and(SettingsTestHelpers::get($settings, 'rateNotFoundPerMinute'))->toBe(30)
             ->and(SettingsTestHelpers::get($settings, 'maxPersistentPhotos'))->toBe(0)
             ->and(SettingsTestHelpers::get($settings, 'photoGraceMinutes'))->toBe(60)
+            ->and(SettingsTestHelpers::get($settings, 'eventsPerList'))->toBe(4)
+            ->and(SettingsTestHelpers::get($settings, 'eventsTotal'))->toBe(0)
             ->and(SettingsTestHelpers::get($settings, 'privacy'))->toBeTrue()
             ->and(SettingsTestHelpers::get($settings, 'operator'))->toBe('Jane Doe')
             ->and(SettingsTestHelpers::get($settings, 'contact'))->toBe('jane@example.org')
-            ->and(SettingsTestHelpers::get($settings, 'privacyFile'))->toBeNull();
+            ->and(SettingsTestHelpers::get($settings, 'privacyFile'))->toBeNull()
+            ->and(SettingsTestHelpers::get($settings, 'defaultUri'))->toBeNull();
     });
 
     it('test_all_values — every setting is read from its environment variable', function (): void {
@@ -173,6 +178,8 @@ describe('test_config.py', function (): void {
             'WOCHENEINKAUF_API_URL' => 'https://api.example.org/',
             'WOCHENEINKAUF_SHARE_URL' => 'https://share.example.org',
             'WOCHENEINKAUF_LONG_POLL_SECONDS' => '5',
+            'WOCHENEINKAUF_EVENTS_PER_LIST' => '2',
+            'WOCHENEINKAUF_EVENTS_TOTAL' => '20',
             'WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES' => '1',
             'WOCHENEINKAUF_CLEANUP_EMPTY_DAYS' => '0',
             'WOCHENEINKAUF_CLEANUP_IDLE_DAYS' => '7',
@@ -185,6 +192,7 @@ describe('test_config.py', function (): void {
             'WOCHENEINKAUF_PHOTO_GRACE_MINUTES' => '0',
             'WOCHENEINKAUF_PRIVACY' => 'OFF',
             'WOCHENEINKAUF_PRIVACY_FILE' => '/srv/privacy.md',
+            'DEFAULT_URI' => 'https://api.example.org',
         ]), ['WOCHENEINKAUF_OPERATOR' => '', 'WOCHENEINKAUF_CONTACT' => '']);
         $settings = SettingsTestHelpers::load($env);
 
@@ -196,6 +204,10 @@ describe('test_config.py', function (): void {
                 SettingsTestHelpers::get($settings, 'longPollSeconds'),
                 SettingsTestHelpers::get($settings, 'cleanupIntervalMinutes'),
             ])->toBe([5, 1])
+            ->and([
+                SettingsTestHelpers::get($settings, 'eventsPerList'),
+                SettingsTestHelpers::get($settings, 'eventsTotal'),
+            ])->toBe([2, 20])
             ->and([
                 SettingsTestHelpers::get($settings, 'cleanupEmptyDays'),
                 SettingsTestHelpers::get($settings, 'cleanupIdleDays'),
@@ -214,7 +226,8 @@ describe('test_config.py', function (): void {
             ->and(SettingsTestHelpers::get($settings, 'privacy'))->toBeFalse()
             ->and(SettingsTestHelpers::get($settings, 'operator'))->toBeNull()
             ->and(SettingsTestHelpers::get($settings, 'contact'))->toBeNull()
-            ->and(SettingsTestHelpers::get($settings, 'privacyFile'))->toBe('/srv/privacy.md');
+            ->and(SettingsTestHelpers::get($settings, 'privacyFile'))->toBe('/srv/privacy.md')
+            ->and(SettingsTestHelpers::get($settings, 'defaultUri'))->toBe('https://api.example.org');
     });
 
     it('test_images_default_follows_db — an empty WOCHENEINKAUF_IMAGES falls back to the default image directory', function (): void {
@@ -326,6 +339,8 @@ describe('test_config.py', function (): void {
     it('test_bad_ints — an integer setting rejects values that are not non-negative integers', function (): void {
         $names = [
             'WOCHENEINKAUF_LONG_POLL_SECONDS',
+            'WOCHENEINKAUF_EVENTS_PER_LIST',
+            'WOCHENEINKAUF_EVENTS_TOTAL',
             'WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES',
             'WOCHENEINKAUF_CLEANUP_EMPTY_DAYS',
             'WOCHENEINKAUF_CLEANUP_IDLE_DAYS',
@@ -388,6 +403,22 @@ describe('test_config.py', function (): void {
         $env = SettingsTestHelpers::env(['WOCHENEINKAUF_BUNDLE_DAYS' => '0']);
 
         SettingsTestHelpers::assertThrows(static fn (): mixed => SettingsTestHelpers::FACTORY::load($env));
+    });
+
+    it('extra: the long poll caps default to 4 polls per list and no total cap, and 0 turns a cap off', function (): void {
+        $off = SettingsTestHelpers::load(SettingsTestHelpers::env(['WOCHENEINKAUF_EVENTS_PER_LIST' => '0', 'WOCHENEINKAUF_EVENTS_TOTAL' => '8']));
+
+        expect(SettingsTestHelpers::get($off, 'eventsPerList'))->toBe(0)
+            ->and(SettingsTestHelpers::get($off, 'eventsTotal'))->toBe(8);
+    });
+
+    it('extra: a blank DEFAULT_URI is not set, and a trailing slash is dropped', function (): void {
+        foreach (['', '  '] as $value) {
+            expect(SettingsTestHelpers::get(SettingsTestHelpers::load(SettingsTestHelpers::env(['DEFAULT_URI' => $value])), 'defaultUri'))->toBeNull();
+        }
+
+        expect(SettingsTestHelpers::get(SettingsTestHelpers::load(SettingsTestHelpers::env(['DEFAULT_URI' => ' https://example.org/ '])), 'defaultUri'))
+            ->toBe('https://example.org');
     });
 });
 

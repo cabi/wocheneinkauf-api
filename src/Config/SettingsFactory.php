@@ -51,10 +51,13 @@ final class SettingsFactory
             maxPersistentPhotos: self::integer($env, 'MAX_PERSISTENT_PHOTOS', 0),
             photoGraceMinutes: self::integer($env, 'PHOTO_GRACE_MINUTES', 60),
             bundleDays: self::integer($env, 'BUNDLE_DAYS', 7, 1),
+            eventsPerList: self::integer($env, 'EVENTS_PER_LIST', 4),
+            eventsTotal: self::integer($env, 'EVENTS_TOTAL', 0),
             privacy: $privacy,
             operator: $operator,
             contact: $contact,
             privacyFile: self::string($env, 'PRIVACY_FILE'),
+            defaultUri: self::defaultUri($env),
         );
     }
 
@@ -110,6 +113,14 @@ final class SettingsFactory
         return $value === null ? null : rtrim($value, '/');
     }
 
+    /** @param array<string, string> $env */
+    private static function defaultUri(array $env): ?string
+    {
+        // DEFAULT_URI has no WOCHENEINKAUF_ prefix: it is the variable of Symfony Router (.env).
+        $value = trim($env['DEFAULT_URI'] ?? '');
+
+        return $value === '' ? null : rtrim($value, '/');
+    }
     /** @param array<string, string> $env */
     private static function integer(array $env, string $name, int $default, int $minimum = 0): int
     {

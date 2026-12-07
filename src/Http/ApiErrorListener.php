@@ -37,7 +37,7 @@ final readonly class ApiErrorListener
 
         if ($exception instanceof MethodNotAllowedHttpException) {
             // FastAPI names the methods of the first route the path fits; the router's Allow header merges every route's methods.
-            $methods = $this->routes->first($event->getRequest()->getPathInfo())?->getMethods() ?? [];
+            $methods = $this->routes->first(MatchingRoute::pythonPath($event->getRequest()))?->getMethods() ?? [];
             if ($methods !== []) {
                 $response->headers->set('Allow', strtoupper(implode(', ', $methods)));
             }

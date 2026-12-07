@@ -53,15 +53,6 @@ describe('response headers', function (): void {
             expect(expectNoCacheControl('GET', '/words')->status)->toBe(200);
             expect(expectNoCacheControl('GET', '/privacy')->status)->toBe(200);
 
-            $bundle = expectNoCacheControl('GET', '/bundle');
-            expect($bundle->status)->toBe(404)->and($bundle->raw)->toBe('{"detail":"bundle_not_found"}');
-
-            $created = expectNoCacheControl('POST', '/bundles', ['json' => ['codes' => [ApiTestCase::createList(), ApiTestCase::createList('Arbeit')]]]);
-            expect($created->status)->toBe(201);
-
-            $rejected = expectNoCacheControl('POST', '/bundles', ['json' => ['codes' => ['not-a-code']]]);
-            expect($rejected->status)->toBe(422);
-
             $notFound = expectNoCacheControl('GET', '/nonexistent');
             expect($notFound->status)->toBe(404);
         });
@@ -74,6 +65,20 @@ describe('response headers', function (): void {
             $items = ApiTestCase::request('POST', '/lists', ['json' => []]);
             expect($items->status)->toBe(422)
                 ->and($items->headers['cache-control'] ?? null)->toBe('no-store');
+
+            // PHP only: the bundle routes are private as well.
+            $bundleMiss = ApiTestCase::request('GET', '/bundle');
+            expect($bundleMiss->status)->toBe(404)
+                ->and($bundleMiss->raw)->toBe('{"detail":"bundle_not_found"}')
+                ->and($bundleMiss->headers['cache-control'] ?? null)->toBe('no-store');
+
+            $created = ApiTestCase::request('POST', '/bundles', ['json' => ['codes' => [ApiTestCase::createList(), ApiTestCase::createList('Arbeit')]]]);
+            expect($created->status)->toBe(201)
+                ->and($created->headers['cache-control'] ?? null)->toBe('no-store');
+
+            $rejected = ApiTestCase::request('POST', '/bundles', ['json' => ['codes' => ['not-a-code']]]);
+            expect($rejected->status)->toBe(422)
+                ->and($rejected->headers['cache-control'] ?? null)->toBe('no-store');
         });
     });
 

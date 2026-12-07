@@ -267,6 +267,8 @@ final readonly class ImageResponse
         // uvicorn sends the length of every body; the web server in front of PHP sends none.
         $response = new Response($body, $status, $headers + ['Content-Length' => (string) \strlen($body)]);
         CacheControlBag::setCacheControl($response, 'no-store');
+        // Starlette sends none; a browser must not sniff a content type for the bytes of a photo.
+        $response->headers->set('X-Content-Type-Options', 'nosniff');
 
         return $response;
     }
