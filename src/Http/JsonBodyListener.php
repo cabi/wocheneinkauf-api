@@ -48,7 +48,9 @@ final readonly class JsonBodyListener
     }
 
     /**
-     * The decoded body as the members of a JSON object.
+     * The decoded body as the members of a JSON object. The members of a
+     * nested object are arrays too, so that a nested model reads its fields
+     * the same way (Python's nested models).
      *
      * @return array<string, mixed>
      *
@@ -62,12 +64,13 @@ final readonly class JsonBodyListener
         }
 
         // A body FastAPI does not read as JSON stays bytes, which is no dictionary to extract fields from.
-        $json = JsonBody::isJson($request) ? json_decode($content, false, 64) : null;
-        if (!$json instanceof \stdClass) {
+        // Only an object decodes to a dictionary: an empty JSON array would look like an empty object.
+        $json = JsonBody::isJson($request) && preg_match('/^\s*\{/', $content) === 1 ? json_decode($content, true, 64) : null;
+        if (!\is_array($json)) {
             throw new ValidationFailed('body: Input should be a valid dictionary or object to extract fields from');
         }
 
         /** @var array<string, mixed> */
-        return (array) $json;
+        return $json;
     }
 }

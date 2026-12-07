@@ -109,6 +109,23 @@ final readonly class PhotoStorage
     }
 
     /**
+     * Copies the files of a photo into another list, under a new name
+     * (Python's copy_photo in store.py `transfer_item`): the image and, when
+     * it has one, the thumbnail.
+     *
+     * @throws \RuntimeException when a file cannot be read or written
+     */
+    public function copyPhoto(int $fromList, string $name, bool $hasThumb, int $toList, string $newName): void
+    {
+        self::makeDirectory(\dirname($this->imagePath($toList, $newName)));
+        self::copyFile($this->imagePath($fromList, $name), $this->imagePath($toList, $newName));
+
+        if ($hasThumb) {
+            self::copyFile($this->thumbPath($fromList, $name), $this->thumbPath($toList, $newName));
+        }
+    }
+
+    /**
      * Removes a file that may already be gone (Python's unlink(missing_ok=True)).
      *
      * @throws \RuntimeException when the file exists and cannot be removed
@@ -215,6 +232,24 @@ final readonly class PhotoStorage
         // Another request may have created the directory in the meantime (exist_ok=True).
         if ($error !== null && !is_dir($dir)) {
             throw self::couldNot('create', $dir, $error);
+        }
+    }
+
+    /**
+     * Copies a file. A path that is not a file (gone, or a directory) cannot
+     * be read, as Python's shutil.copyfile refuses it.
+     *
+     * @throws \RuntimeException when the file cannot be read or written
+     */
+    private static function copyFile(string $from, string $to): void
+    {
+        if (!is_file($from)) {
+            throw self::couldNot('read', $from, is_dir($from) ? 'Is a directory' : 'No such file or directory');
+        }
+
+        [, $error] = self::attempt(static fn (): bool => copy($from, $to));
+        if ($error !== null) {
+            throw self::couldNot('write', $to, $error);
         }
     }
 

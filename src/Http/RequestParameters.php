@@ -30,7 +30,8 @@ final class RequestParameters
     {
         foreach ($action->getParameters() as $parameter) {
             $type = $parameter->getType();
-            if ($type instanceof \ReflectionNamedType && $type->isBuiltin()) {
+            // An array parameter, such as the lists of a bundle, is a request attribute of the resolver, not client input.
+            if ($type instanceof \ReflectionNamedType && \in_array($type->getName(), ['int', 'bool', 'string'], true)) {
                 self::validateParameter($parameter, $type, $request);
             }
         }

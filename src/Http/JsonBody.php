@@ -139,4 +139,51 @@ abstract readonly class JsonBody
     {
         return \array_key_exists($field, $json);
     }
+
+    /**
+     * A field that must be there and must be an object, as a dictionary of
+     * its fields (Python's validation of a nested model).
+     *
+     * @param array<string, mixed> $json
+     *
+     * @return array<mixed, mixed>
+     */
+    final protected static function requiredObject(array $json, string $field): array
+    {
+        if (!\array_key_exists($field, $json)) {
+            throw new ValidationFailed("body.$field: Field required");
+        }
+
+        $value = $json[$field];
+
+        return \is_array($value)
+            ? $value
+            : throw new ValidationFailed("body.$field: Input should be a valid dictionary or object to extract fields from");
+    }
+
+    /**
+     * A field that must be there and must be a UUID, which comes back in the
+     * 32-character form of Python's `UUID.hex`: the transfer receipts are
+     * stored under it.
+     *
+     * @param array<string, mixed> $json
+     */
+    final protected static function uuid(array $json, string $field): string
+    {
+        if (!\array_key_exists($field, $json)) {
+            throw new ValidationFailed("body.$field: Field required");
+        }
+
+        $value = $json[$field];
+        if (!\is_string($value)) {
+            throw new ValidationFailed("body.$field: Input should be a valid UUID");
+        }
+
+        $hex = strtolower(str_replace(['urn:uuid:', '{', '}', '-'], '', $value));
+        if (preg_match('/^[0-9a-f]{32}$/D', $hex) !== 1) {
+            throw new ValidationFailed("body.$field: Input should be a valid UUID, unable to parse string as an UUID");
+        }
+
+        return $hex;
+    }
 }

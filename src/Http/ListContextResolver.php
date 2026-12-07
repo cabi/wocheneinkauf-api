@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http;
 
+use App\Bundle\BundleCipher;
+use App\Codes\CodeGenerator;
 use App\Codes\CodeNormalizer;
 use App\Exception\ApiException;
-use App\Exception\ListNotFound;
 use App\RateLimit\RateLimitService;
 use App\Security\RequiresBundle;
 use App\Security\RequiresList;
@@ -27,7 +28,7 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * dependencies of app/main.py do (plan decision 4). An action says what it
  * needs with the Requires* attributes; this listener stores each list in the
  * request attribute that is named after the Python dependency:
- * current_list, writable_list or target_list. The controller reads it
+ * current_list, writable_list, target_list or bundle. The controller reads it
  * through a parameter of that name.
  *
  * Resolving has side effects, in this order: the list's last access is
@@ -63,9 +64,7 @@ final readonly class ListContextResolver
         }
 
         if ($action->getAttributes(RequiresBundle::class) !== []) {
-            // The bundle lookup (Store::findBundle) comes with package B3; until then the
-            // attribute must fail loudly instead of letting a route run without a bundle.
-            throw new \LogicException('RequiresBundle is not resolved yet: the bundle lookup is part of package B3.');
+            $request->attributes->set('bundle', $this->bundle($request));
         }
 
         if ($action->getAttributes(RequiresWritableList::class) !== []) {
@@ -87,8 +86,7 @@ final readonly class ListContextResolver
      */
     private function currentList(Request $request, ?string $code): ListRow
     {
-        $normalized = CodeNormalizer::normalize($code ?? '');
-        $list = $normalized === null ? null : $this->store->findList(CodeNormalizer::hashCode($normalized));
+        $list = $this->findList($code);
         if ($list === null) {
             $this->rates->hitNotFound($request);
 
@@ -107,14 +105,78 @@ final readonly class ListContextResolver
      */
     private function targetList(Request $request): ListRow
     {
-        try {
-            $list = $this->currentList($request, $request->headers->get('X-Wocheneinkauf-Target-List'));
-        } catch (ListNotFound) {
+        $list = $this->findList($request->headers->get('X-Wocheneinkauf-Target-List'));
+        if ($list === null) {
+            $this->rates->hitNotFound($request);
+
             throw ApiException::transferTargetNotFound();
         }
 
+        $this->store->touch($list->id, $this->clock->now()->getTimestamp());
         $this->rates->hitWrites($list->id);
 
         return $list;
+    }
+
+    /** The list of a list code, or null when the code is not one of a list. */
+    private function findList(?string $code): ?ListRow
+    {
+        $normalized = CodeNormalizer::normalize($code ?? '');
+
+        return $normalized === null ? null : $this->store->findList(CodeNormalizer::hashCode($normalized));
+    }
+
+    /**
+     * The lists of the X-Wocheneinkauf-Bundle header (Python's `get_bundle`):
+     * the bundle's codes with the names of their lists, in the bundle's
+     * order. A list that is gone is left out; a bundle without a list left,
+     * an unknown or an expired token answers 404, after the not_found bucket
+     * counted it. The lists are not touched.
+     *
+     * @return list<array{code: string, name: string}>
+     */
+    private function bundle(Request $request): array
+    {
+        $lists = [];
+        $token = CodeNormalizer::normalize($request->headers->get('X-Wocheneinkauf-Bundle') ?? '');
+        if ($token !== null) {
+            $payload = $this->store->findBundle(BundleCipher::tokenHash($token), $this->clock->now()->getTimestamp());
+            $lists = $payload === null ? [] : $this->bundleLists($token, $payload);
+        }
+
+        if ($lists === []) {
+            $this->rates->hitNotFound($request);
+
+            throw ApiException::bundleNotFound();
+        }
+
+        return $lists;
+    }
+
+    /**
+     * The lists of a bundle's payload that still exist, with their codes in
+     * the grouped form the clients show.
+     *
+     * @return list<array{code: string, name: string}>
+     */
+    private function bundleLists(string $token, string $payload): array
+    {
+        try {
+            $codes = BundleCipher::unseal($token, $payload);
+        } catch (\ValueError) {
+            return [];
+        }
+
+        $hashes = array_map(CodeNormalizer::hashCode(...), $codes);
+        $names = $this->store->listNames($hashes);
+
+        $lists = [];
+        foreach ($codes as $index => $code) {
+            if (isset($names[$hashes[$index]])) {
+                $lists[] = ['code' => CodeGenerator::format($code), 'name' => $names[$hashes[$index]]];
+            }
+        }
+
+        return $lists;
     }
 }

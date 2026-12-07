@@ -161,7 +161,11 @@ describe('test_bundles.py', function (): void {
         Assert::assertIsArray($response->json['lists'] ?? null, 'lists is missing');
 
         // Python compares dicts: the key order inside a row is irrelevant, the types are not.
-        $rows = array_map(static fn (array $row): array => ['code' => $row['code'] ?? null, 'name' => $row['name'] ?? null], $response->json['lists']);
+        $rows = [];
+        foreach ($response->json['lists'] as $row) {
+            Assert::assertIsArray($row);
+            $rows[] = ['code' => $row['code'] ?? null, 'name' => $row['name'] ?? null];
+        }
         expect($rows)->toBe([
             ['code' => $listCodes[0], 'name' => 'Food'],
             ['code' => $listCodes[1], 'name' => 'Clothes'],

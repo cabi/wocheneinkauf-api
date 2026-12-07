@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Store;
 
+use App\Exception\ApiException;
 use App\Exception\Conflict;
 use App\Exception\EmptyText;
 use App\Exception\ItemChanged;
@@ -16,14 +17,17 @@ use App\Exception\PhotoNotFound;
 use App\Exception\ThumbnailExists;
 use App\Links\LinkParser;
 use App\Photo\PhotoStorage;
+use App\Serializer\PythonJson;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use PHPMD\Attribute\SuppressWarnings;
 use PHPMD\Rule\CleanCode\BooleanArgumentFlag;
 use PHPMD\Rule\Design\CouplingBetweenObjects;
 use PHPMD\Rule\Design\ExcessiveClassComplexity;
+use PHPMD\Rule\Design\ExcessiveClassLength;
 use PHPMD\Rule\Design\TooManyMethods;
 use PHPMD\Rule\Design\TooManyPublicMethods;
+use Psr\Log\LoggerInterface;
 
 /**
  * The store behind the API: one DBAL connection, the operations of app/store.py under
@@ -38,11 +42,15 @@ use PHPMD\Rule\Design\TooManyPublicMethods;
  * @phpstan-type Item array{id: int, text: string, emoji: string|null, created_at: int, author: string|null, done: bool, photo: array{id: int, name: string, thumb: bool}|null, link: string|null, note: string|null, rev: int}
  * @phpstan-type Photo array{id: int, name: string, label: string|null, thumb: bool, created_at: int}
  * @phpstan-type TextEmoji array{string, string|null}
+ * @phpstan-type TransferSnapshot array{id: int, text: string, emoji: string|null, created_at: int, author: string|null, done: bool, photo: array{id: int, name: string, thumb: bool}|null, note?: string|null}
+ * @phpstan-type TransferResult array{operation_id: string, item: Item, revision: int, target_revision: int}
  */
 #[SuppressWarnings(TooManyMethods::class)]
 #[SuppressWarnings(TooManyPublicMethods::class)]
 #[SuppressWarnings(CouplingBetweenObjects::class)]
 #[SuppressWarnings(ExcessiveClassComplexity::class)]
+// The store is the one facade of all the Python operations (see above), which takes more than a thousand lines.
+#[SuppressWarnings(ExcessiveClassLength::class)]
 final class Store
 {
     private const DAY = 86400;
@@ -66,6 +74,8 @@ final class Store
         private readonly Connection $connection,
         private readonly LinkParser $links,
         private readonly PhotoStorage $photos,
+        private readonly PythonJson $json,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -622,6 +632,147 @@ final class Store
         });
     }
 
+    /**
+     * The names of the lists with the given key hashes, by key hash (Python's
+     * `list_names`). An unknown hash has no entry.
+     *
+     * @param list<string> $keyHashes
+     *
+     * @return array<string, string>
+     */
+    public function listNames(array $keyHashes): array
+    {
+        if ($keyHashes === []) {
+            return [];
+        }
+
+        $names = [];
+        foreach ($this->rows('SELECT key_hash, name FROM lists WHERE key_hash IN ('.implode(', ', array_fill(0, \count($keyHashes), '?')).')', $keyHashes) as $row) {
+            $names[(string) $row['key_hash']] = (string) $row['name'];
+        }
+
+        return $names;
+    }
+
+    /**
+     * Stores a share bundle under the hash of its token (Python's
+     * `create_bundle`); the payload is the sealed list of the codes.
+     *
+     * @throws Conflict when a bundle with the token hash exists already
+     */
+    public function createBundle(string $tokenHash, string $payload, int $now, int $expiresAt): void
+    {
+        try {
+            $this->connection->executeStatement(
+                'INSERT INTO bundles (token_hash, payload, created_at, expires_at) VALUES (?, ?, ?, ?)',
+                [$tokenHash, $payload, $now, $expiresAt],
+            );
+        } catch (UniqueConstraintViolationException) {
+            throw new Conflict();
+        }
+    }
+
+    /**
+     * The payload of the bundle with the token hash, while it has not expired
+     * (Python's `find_bundle`).
+     */
+    public function findBundle(string $tokenHash, int $now): ?string
+    {
+        $payload = $this->scalar('SELECT payload FROM bundles WHERE token_hash = ? AND expires_at > ?', [$tokenHash, $now]);
+
+        return $payload === false || $payload === null ? null : (string) $payload;
+    }
+
+    /**
+     * Moves an item to another list, or answers the receipt of the same
+     * operation (Python's `transfer_item`). The same operation with the same
+     * request on the same item gets the stored result again; with another
+     * request it is a change. A photo is copied into the target list, and the
+     * copied files go again when the transaction fails.
+     *
+     * @throws ApiException transfer_same_list, transfer_target_not_found, transfer_not_found, transfer_changed, transfer_duplicate; the errors of an item change
+     *
+     * @return TransferResult
+     */
+    public function transferItem(int $source, int $target, int $itemId, TransferRequest $request, int $now, int $maxPersistent = 0): array
+    {
+        if ($source === $target) {
+            throw ApiException::transferSameList();
+        }
+
+        $copied = [];
+
+        try {
+            return $this->connection->transactional(function () use ($source, $target, $itemId, $request, $now, $maxPersistent, &$copied): array {
+                return $this->transferToTarget($source, $target, $itemId, $request, $now, $maxPersistent, $copied);
+            });
+        } catch (\Throwable $error) {
+            $this->removeCopiedFiles($copied);
+
+            throw $error;
+        }
+    }
+
+    /**
+     * Moves a transferred item back to its list (Python's `undo_transfer`): to
+     * its old position, with its old fields and its old photo. The copied
+     * photo is given up, and the receipt is marked undone, so that a second
+     * undo of the operation does nothing.
+     *
+     * @throws ApiException transfer_target_not_found, transfer_not_found, transfer_expired, transfer_changed, transfer_duplicate
+     *
+     * @return array{ok: true}
+     */
+    public function undoTransfer(int $source, int $target, int $itemId, string $operation, int $now): array
+    {
+        return $this->connection->transactional(function () use ($source, $target, $itemId, $operation, $now): array {
+            $this->lockLists($source, $target);
+
+            $receipt = $this->row(
+                'SELECT original_json, result_json, photo_state_json, created_at, undone FROM item_transfers WHERE operation_id = ? AND source_id = ? AND target_id = ? AND item_id = ?',
+                [$operation, $source, $target, $itemId],
+            );
+            if ($receipt === false) {
+                throw ApiException::transferNotFound();
+            }
+
+            // An undo is possible only while the receipt lives (Python's TRANSFER_TTL).
+            if ($now >= (int) $receipt['created_at'] + self::TRANSFER_TTL) {
+                throw ApiException::transferExpired();
+            }
+
+            if ((bool) $receipt['undone']) {
+                return ['ok' => true];
+            }
+
+            /** @var array{item: Item, photo_id: int|null, position: int} $original */
+            $original = json_decode((string) $receipt['original_json'], true, 64, JSON_THROW_ON_ERROR);
+            $moved = $this->decoded((string) $receipt['result_json'])['item'];
+
+            $this->checkUndone($target, $itemId, $moved, (string) $receipt['photo_state_json']);
+            $this->takeBackItem($source, $itemId, $original['item'], $original['photo_id'], $original['position']);
+
+            // The old photo may have been orphaned meanwhile; the item shows it again.
+            if ($original['photo_id'] !== null) {
+                $this->unorphanPhoto($original['photo_id'], $source);
+            }
+
+            $this->restorePosition($source, $itemId, $original['position']);
+
+            // The copied photo is forgotten when no item shows it any more.
+            $targetPhoto = $moved['photo']['id'] ?? null;
+            if ($targetPhoto !== null) {
+                $this->giveUpPhoto($targetPhoto, $now);
+            }
+
+            $this->connection->executeStatement('UPDATE item_transfers SET undone = 1 WHERE operation_id = ?', [$operation]);
+            $this->stamp($this->bump($source), [$itemId]);
+            $this->bump($target);
+
+            return ['ok' => true];
+        });
+    }
+
     /** The path of a photo file (Python's `image_path`). */
     public function imagePath(int $listId, string $name): string
     {
@@ -974,5 +1125,372 @@ final class Store
         $value = $this->connection->fetchOne($sql, $params);
 
         return $value;
+    }
+
+
+    /**
+     * The transaction of a transfer: the item goes to the target list and the
+     * receipt of the operation is written.
+     *
+     * @param list<array{int, string}> $copied the files the transfer copies, for the rollback
+     *
+     * @return TransferResult
+     */
+    private function transferToTarget(int $source, int $target, int $itemId, TransferRequest $request, int $now, int $maxPersistent, array &$copied): array
+    {
+        $this->lockLists($source, $target);
+
+        $receipt = $this->row(
+            'SELECT source_id, target_id, item_id, request_json, result_json, undone FROM item_transfers WHERE operation_id = ?',
+            [$request->operation],
+        );
+        if ($receipt !== false) {
+            return $this->receipted($receipt, $source, $target, $itemId, $request);
+        }
+
+        $row = $this->row(self::ITEM_SELECT.' WHERE i.id = ? AND i.list_id = ?', [$itemId, $source]);
+        if ($row === false) {
+            throw new ItemNotFound();
+        }
+
+        $original = $this->item($row);
+        if (!self::sameItem($original, $request->expected)) {
+            throw ApiException::transferChanged();
+        }
+
+        [$text, $emoji] = $request->resolved ?? [$original['text'], $original['emoji']];
+        $originalPhoto = $original['photo']['id'] ?? null;
+        // Deletions and transfers leave gaps in the positions, so the undo stores the rank among the list.
+        $rawPosition = (int) $this->scalar('SELECT position FROM items WHERE id = ?', [$itemId]);
+        $position = (int) $this->scalar(
+            'SELECT COUNT(*) FROM items WHERE list_id = ? AND (position < ? OR (position = ? AND id < ?))',
+            [$source, $rawPosition, $rawPosition, $itemId],
+        );
+        [$photoId, $photoState] = $this->movedPhoto($originalPhoto, $source, $target, $text, $emoji, $request->persist, $now, $maxPersistent, $copied);
+
+        try {
+            $this->connection->executeStatement(
+                'UPDATE items SET list_id = ?, text = ?, text_key = ?, emoji = ?, photo_id = ?, position = ?, note = ? WHERE id = ?',
+                [$target, $text, $this->textKey($text), $emoji, $photoId, $this->endPosition($target), $request->noteGiven ? $request->note : $original['note'], $itemId],
+            );
+        } catch (UniqueConstraintViolationException) {
+            throw ApiException::transferDuplicate();
+        }
+
+        if ($originalPhoto !== null) {
+            // The source photo may have lost its last item; the undo period protects it.
+            $this->orphanUnused([$originalPhoto], $now + self::TRANSFER_TTL);
+        }
+
+        $sourceRevision = $this->bump($source);
+        $targetRevision = $this->bump($target);
+        $this->stamp($targetRevision, [$itemId]);
+
+        $result = [
+            'operation_id' => $request->operation,
+            'item' => $this->fetchItem($itemId),
+            'revision' => $sourceRevision,
+            'target_revision' => $targetRevision,
+        ];
+
+        $this->connection->executeStatement(
+            'INSERT INTO item_transfers (operation_id, source_id, target_id, item_id, request_json, original_json, result_json, photo_state_json, created_at, original_photo_id, undone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)',
+            [
+                $request->operation,
+                $source,
+                $target,
+                $itemId,
+                $this->requestJson($request),
+                json_encode(['item' => $original, 'photo_id' => $originalPhoto, 'position' => $position], JSON_THROW_ON_ERROR),
+                // The stored result keeps its keys in the response's order, so that a retry answers the same JSON.
+                json_encode($result, JSON_THROW_ON_ERROR),
+                json_encode($photoState, JSON_THROW_ON_ERROR),
+                $now,
+                $originalPhoto,
+            ],
+        );
+
+        return $result;
+    }
+
+    /**
+     * The photo the moved item shows in the target list, and its state as the
+     * undo compares it: both null for a plain item. A plain item takes no
+     * persist and needs a text. A photo is copied into the target list; a
+     * remembered photo needs a text and a free slot there.
+     *
+     * @param list<array{int, string}> $copied the files copied so far, for the rollback; grows here
+     *
+     * @return array{int|null, array{int, string|null}|null}
+     */
+    private function movedPhoto(?int $photoId, int $source, int $target, string $text, ?string $emoji, ?bool $persist, int $now, int $maxPersistent, array &$copied): array
+    {
+        if ($photoId === null) {
+            $this->checkPlainItem($persist, $text);
+
+            return [null, null];
+        }
+
+        $photo = $this->row('SELECT name, has_thumb, persistent FROM photos WHERE id = ? AND list_id = ?', [$photoId, $source]);
+        if ($photo === false) {
+            throw new PhotoNotFound();
+        }
+
+        // A missing persist keeps the photo's state.
+        $persistent = (int) ($persist ?? (bool) $photo['persistent']);
+        $this->checkRemembered($persistent === 1, $text, $target, $maxPersistent);
+
+        $label = $persistent === 1 ? $this->displayLabel($text, $emoji) : null;
+        $name = bin2hex(random_bytes(16)).'.jpg';
+        $copied[] = [$target, $name];
+        $this->photos->copyPhoto($source, (string) $photo['name'], (bool) $photo['has_thumb'], $target, $name);
+
+        $this->connection->executeStatement(
+            'INSERT INTO photos (list_id, name, has_thumb, label, persistent, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [$target, $name, (int) (bool) $photo['has_thumb'], $label, $persistent, $now],
+        );
+
+        return [(int) $this->connection->lastInsertId(), [$persistent, $label]];
+    }
+
+    /** A plain item takes no persist and needs a text (Python's `transfer_item`). */
+    private function checkPlainItem(?bool $persist, string $text): void
+    {
+        if ($persist !== null) {
+            throw new NotAPhoto();
+        }
+
+        if ($text === '') {
+            throw new EmptyText();
+        }
+    }
+
+    /**
+     * A remembered photo needs a text for its label, and a free slot in the
+     * target list (Python's `_below_limit`).
+     */
+    private function checkRemembered(bool $remembered, string $text, int $target, int $maxPersistent): void
+    {
+        if ($remembered && $text === '') {
+            throw new LabelRequired();
+        }
+
+        if ($remembered && !$this->belowLimit($target, $maxPersistent)) {
+            throw new PhotoLimitReached();
+        }
+    }
+
+    /**
+     * Answers a transfer that ran before (the receipt part of Python's
+     * `transfer_item`): the same operation on the same lists and item with the
+     * same request gets the stored result again; anything else is not the
+     * operation, or a change of it.
+     *
+     * @param array<string, int|string|null> $receipt
+     *
+     * @return TransferResult
+     */
+    private function receipted(array $receipt, int $source, int $target, int $itemId, TransferRequest $request): array
+    {
+        if ([(int) $receipt['source_id'], (int) $receipt['target_id'], (int) $receipt['item_id']] !== [$source, $target, $itemId]) {
+            throw ApiException::transferNotFound();
+        }
+
+        if ((string) $receipt['request_json'] !== $this->requestJson($request) || (bool) $receipt['undone']) {
+            throw ApiException::transferChanged();
+        }
+
+        return $this->decoded((string) $receipt['result_json']);
+    }
+
+    /**
+     * The canonical string of a transfer request, as the receipt stores it
+     * (Python's json.dumps(..., sort_keys=True) in `transfer_item`): the
+     * snapshot, the resolved text, the persist flag, and the note when the
+     * request names it.
+     */
+    private function requestJson(TransferRequest $request): string
+    {
+        return $this->json->encode([$request->expected, $request->resolved, $request->persist, ...($request->noteGiven ? [['note' => $request->note]] : [])]);
+    }
+
+    /**
+     * @return TransferResult
+     */
+    private function decoded(string $json): array
+    {
+        /** @var TransferResult $result */
+        $result = json_decode($json, true, 64, JSON_THROW_ON_ERROR);
+
+        return $result;
+    }
+
+    /**
+     * Whether the item is the one the client saw, or the one a transfer left
+     * (Python's `_same_item`): the snapshot's fields are compared strictly,
+     * without the link and the revision, and without the note when the
+     * snapshot has no note.
+     *
+     * @param array<string, mixed> $actual the item as the API returns it
+     * @param array<string, mixed> $expected the snapshot, or the item as a transfer left it
+     */
+    private static function sameItem(array $actual, array $expected): bool
+    {
+        $ignored = \array_key_exists('note', $expected) ? ['link', 'rev'] : ['link', 'note', 'rev'];
+
+        foreach ($actual as $field => $value) {
+            if (\in_array($field, $ignored, true)) {
+                continue;
+            }
+
+            if (!\array_key_exists($field, $expected) || !self::sameValue($value, $expected[$field])) {
+                return false;
+            }
+        }
+
+        return \array_diff_key($expected, $actual) === [];
+    }
+
+    /** A strict comparison of two JSON values; arrays compare their fields one by one. */
+    private static function sameValue(mixed $actual, mixed $expected): bool
+    {
+        if (!\is_array($actual) || !\is_array($expected)) {
+            return $actual === $expected;
+        }
+
+        foreach ($actual as $key => $value) {
+            if (!\array_key_exists($key, $expected) || !self::sameValue($value, $expected[$key])) {
+                return false;
+            }
+        }
+
+        return \count($actual) === \count($expected);
+    }
+
+    /**
+     * Removes the files a failed transfer copied, when their rows are gone
+     * (Python's rollback in `transfer_item`): the transaction removed the
+     * rows, so the files must go too. A row that survived belongs to a photo.
+     *
+     * @param list<array{int, string}> $copied
+     */
+    private function removeCopiedFiles(array $copied): void
+    {
+        foreach ($copied as [$listId, $name]) {
+            try {
+                if ($this->scalar('SELECT id FROM photos WHERE list_id = ? AND name = ?', [$listId, $name]) === false) {
+                    $this->photos->removePhotoFiles([[$listId, $name]]);
+                }
+            } catch (\Exception $error) {
+                $this->logger->warning('transfer rollback file cleanup deferred', ['exception' => $error]);
+            }
+        }
+    }
+
+    /**
+     * Locks the rows of both lists of a transfer, in id order, so that two
+     * transfers between the same lists wait for each other (plan decision 12)
+     * instead of deadlocking. The source list must exist, like any list one
+     * writes to; the target list must exist as the target of the transfer.
+     */
+    private function lockLists(int $source, int $target): void
+    {
+        $ids = [$source, $target];
+        sort($ids);
+
+        foreach ($ids as $listId) {
+            if ($this->scalar('SELECT id FROM lists WHERE id = ? FOR UPDATE', [$listId]) !== false) {
+                continue;
+            }
+
+            throw $listId === $source ? new ListNotFound() : ApiException::transferTargetNotFound();
+        }
+    }
+
+    /**
+     * Whether the target list still holds the item as the transfer left it,
+     * with the photo as the transfer made it (Python's `undo_transfer`);
+     * otherwise the undo would overwrite a change.
+     *
+     * @param Item $moved the item as the transfer left it
+     */
+    private function checkUndone(int $target, int $itemId, array $moved, string $photoStateJson): void
+    {
+        $row = $this->row(self::ITEM_SELECT.' WHERE i.id = ? AND i.list_id = ?', [$itemId, $target]);
+        if ($row === false || !self::sameItem($this->item($row), $moved)) {
+            throw ApiException::transferChanged();
+        }
+
+        $targetPhoto = $moved['photo']['id'] ?? null;
+        if ($targetPhoto === null) {
+            return;
+        }
+
+        $photo = $this->row('SELECT persistent, label FROM photos WHERE id = ?', [$targetPhoto]);
+        /** @var array{int, string|null} $expected */
+        $expected = json_decode($photoStateJson, true, 64, JSON_THROW_ON_ERROR);
+
+        if ($photo === false || [(int) $photo['persistent'], self::text($photo['label'])] !== $expected) {
+            throw ApiException::transferChanged();
+        }
+    }
+
+    /**
+     * Moves the item back with its old fields and at its old position (Python's
+     * `undo_transfer`).
+     *
+     * @param Item $item the item as it was before the transfer
+     */
+    private function takeBackItem(int $source, int $itemId, array $item, ?int $photoId, int $position): void
+    {
+        try {
+            $this->connection->executeStatement(
+                'UPDATE items SET list_id = ?, text = ?, text_key = ?, emoji = ?, created_at = ?, author = ?, done = ?, photo_id = ?, position = ?, note = ? WHERE id = ?',
+                [$source, $item['text'], $this->textKey($item['text']), $item['emoji'], $item['created_at'], $item['author'], (int) $item['done'], $photoId, $position, $item['note'], $itemId],
+            );
+        } catch (UniqueConstraintViolationException) {
+            throw ApiException::transferDuplicate();
+        }
+    }
+
+    /**
+     * Takes the orphan mark off the old photo, which the item shows again. A
+     * photo that is gone meanwhile is a change of the item (Python's RETURNING).
+     */
+    private function unorphanPhoto(int $photoId, int $listId): void
+    {
+        $this->connection->executeStatement('UPDATE photos SET orphaned_at = NULL WHERE id = ? AND list_id = ?', [$photoId, $listId]);
+
+        if ($this->scalar('SELECT id FROM photos WHERE id = ? AND list_id = ?', [$photoId, $listId]) === false) {
+            throw ApiException::transferChanged();
+        }
+    }
+
+    /**
+     * Puts the item back at its old position and renumbers the list, so that
+     * the items after the gap the transfer left move down (Python's
+     * `undo_transfer`).
+     */
+    private function restorePosition(int $listId, int $itemId, int $position): void
+    {
+        $order = array_map(intval(...), array_column($this->rows('SELECT id FROM items WHERE list_id = ? AND id <> ? ORDER BY position, id', [$listId, $itemId]), 'id'));
+        array_splice($order, min($position, \count($order)), 0, [$itemId]);
+
+        foreach ($order as $index => $id) {
+            $this->connection->executeStatement('UPDATE items SET position = ? WHERE id = ?', [$index, $id]);
+        }
+    }
+
+    /**
+     * Forgets the copied photo when no item shows it any more, and marks it
+     * orphaned (Python's `undo_transfer`); the cleanup removes its files later.
+     */
+    private function giveUpPhoto(int $photoId, int $now): void
+    {
+        $this->connection->executeStatement(
+            'UPDATE photos SET persistent = 0, label = NULL WHERE id = ? AND NOT EXISTS (SELECT 1 FROM items WHERE photo_id = ?)',
+            [$photoId, $photoId],
+        );
+        $this->orphanUnused([$photoId], $now);
     }
 }
