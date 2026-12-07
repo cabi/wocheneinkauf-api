@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Store;
 
-use App\Config\Settings;
 use App\Exception\Conflict;
 use App\Exception\EmptyText;
 use App\Exception\ItemChanged;
@@ -16,16 +15,15 @@ use App\Exception\PhotoLimitReached;
 use App\Exception\PhotoNotFound;
 use App\Exception\ThumbnailExists;
 use App\Links\LinkParser;
+use App\Photo\PhotoStorage;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use PHPMD\Attribute\SuppressWarnings;
 use PHPMD\Rule\CleanCode\BooleanArgumentFlag;
-use PHPMD\Rule\CleanCode\ErrorControlOperator;
 use PHPMD\Rule\Design\CouplingBetweenObjects;
 use PHPMD\Rule\Design\ExcessiveClassComplexity;
 use PHPMD\Rule\Design\TooManyMethods;
 use PHPMD\Rule\Design\TooManyPublicMethods;
-use Psr\Log\LoggerInterface;
 
 /**
  * The store behind the API: one DBAL connection, the operations of app/store.py under
@@ -55,9 +53,6 @@ final class Store
     /** A list's last_access_at moves at most once per interval. */
     private const TOUCH_INTERVAL = 3600;
 
-    private const IMAGE_NAME = '/^[0-9a-f]{32}\.jpg$/D';
-    private const THUMB_SUFFIX = '.thumb.jpg';
-
     /** A photo that no item shows and that the client did not remember. */
     private const UNUSED = 'persistent = 0 AND NOT EXISTS (SELECT 1 FROM items WHERE items.photo_id = photos.id)';
 
@@ -70,8 +65,7 @@ final class Store
     public function __construct(
         private readonly Connection $connection,
         private readonly LinkParser $links,
-        private readonly Settings $settings,
-        private readonly LoggerInterface $logger,
+        private readonly PhotoStorage $photos,
     ) {
     }
 
@@ -398,19 +392,22 @@ final class Store
      * already remembers $maxPersistent photos (0 is no limit), the photo is added
      * without being remembered, and the third return value says so.
      *
-     * The persist flag is the Python keyword argument; the store tests pin this signature.
+     * The persist flag and the note are the Python keyword arguments; the store
+     * tests pin the persist signature.
+     *
+     * @throws \ValueError when the name is not that of an image
      *
      * @return array{Item, int, bool} the item, the revision and whether the limit was reached
      */
     #[SuppressWarnings(BooleanArgumentFlag::class)]
-    public function addPhoto(int $listId, string $caption, ?string $emoji, ?string $author, string $name, int $now, bool $persist = false, int $maxPersistent = 0): array
+    public function addPhoto(int $listId, string $caption, ?string $emoji, ?string $author, string $name, int $now, bool $persist = false, int $maxPersistent = 0, ?string $note = null): array
     {
-        self::checkImageName($name);
+        $this->photos->checkImageName($name);
         if ($persist && $caption === '') {
             throw new LabelRequired();
         }
 
-        return $this->writeList($listId, function () use ($listId, $caption, $emoji, $author, $name, $now, $persist, $maxPersistent): array {
+        return $this->writeList($listId, function () use ($listId, $caption, $emoji, $author, $name, $now, $persist, $maxPersistent, $note): array {
             $limitReached = $persist && !$this->belowLimit($listId, $maxPersistent);
             $remember = $persist && !$limitReached;
 
@@ -419,7 +416,7 @@ final class Store
                 [$listId, $name, $remember ? $this->displayLabel($caption, $emoji) : null, $remember ? 1 : 0, $now],
             );
             $photoId = (int) $this->connection->lastInsertId();
-            $itemId = $this->insertPhotoItem($listId, $photoId, $caption, $emoji, $author, $now);
+            $itemId = $this->insertPhotoItem($listId, $photoId, $caption, $emoji, $author, $now, $note);
             $revision = $this->bump($listId);
             $this->stamp($revision, [$itemId]);
 
@@ -496,7 +493,9 @@ final class Store
      */
     public function photoFile(int $listId, string $name): ?bool
     {
-        if (!self::isImageName($name)) {
+        try {
+            $this->photos->checkImageName($name);
+        } catch (\ValueError) {
             return null;
         }
 
@@ -623,44 +622,26 @@ final class Store
         });
     }
 
-    /** The path of a photo file; the caller creates the parent directory (Python's `image_path`). */
+    /** The path of a photo file (Python's `image_path`). */
     public function imagePath(int $listId, string $name): string
     {
-        self::checkImageName($name);
-
-        return $this->listDir($listId).'/'.$name;
+        return $this->photos->imagePath($listId, $name);
     }
 
     /** The path of a photo's thumbnail (Python's `thumb_path`). */
     public function thumbPath(int $listId, string $name): string
     {
-        self::checkImageName($name);
-
-        return $this->listDir($listId).'/'.substr($name, 0, -\strlen('.jpg')).self::THUMB_SUFFIX;
+        return $this->photos->thumbPath($listId, $name);
     }
 
     /**
-     * Removes the files of deleted photos (Python's `remove_photo_files`), after the
-     * commit: a crash in between leaves a file without a row, never a row without a
-     * file. A file that cannot be removed is logged and left.
+     * Removes the files of deleted photos after the commit (Python's `remove_photo_files`).
      *
-     * @param list<array{int, string}> $photos the list id and name of each photo
+     * @param list<array{int, string}> $photos
      */
-    #[SuppressWarnings(ErrorControlOperator::class)]
     public function removePhotoFiles(array $photos): void
     {
-        foreach ($photos as [$listId, $name]) {
-            if (!self::isImageName($name)) {
-                continue;
-            }
-
-            // The @ keeps a failed unlink() from raising a warning, as Python only logs it.
-            foreach ([$this->imagePath($listId, $name), $this->thumbPath($listId, $name)] as $path) {
-                if (is_file($path) && !@unlink($path)) {
-                    $this->logger->warning('could not remove image {name}', ['name' => basename($path)]);
-                }
-            }
-        }
+        $this->photos->removePhotoFiles($photos);
     }
 
     /**
@@ -898,24 +879,6 @@ final class Store
             'DELETE FROM '.$table.' WHERE id IN ('.implode(', ', array_fill(0, count($ids), '?')).')',
             $ids,
         );
-    }
-
-    private static function isImageName(string $name): bool
-    {
-        return preg_match(self::IMAGE_NAME, $name) === 1;
-    }
-
-    /** Photo files are addressed by their name, so the name has to be a generated one (Python's `_check_image_name`). */
-    private static function checkImageName(string $name): void
-    {
-        if (!self::isImageName($name)) {
-            throw new \ValueError(sprintf("invalid image name: '%s'", $name));
-        }
-    }
-
-    private function listDir(int $listId): string
-    {
-        return rtrim($this->settings->imagesDir, '/').'/'.$listId;
     }
 
     /**

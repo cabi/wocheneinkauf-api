@@ -8,7 +8,7 @@ use App\Exception\ValidationFailed;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
- * The int and bool parameters of an action, validated the way FastAPI
+ * The int, bool and string parameters of an action, validated the way FastAPI
  * validates path and query parameters. A value that does not parse fails with
  * 422 and the detail "<location>: <message>", with the location "path.<name>"
  * for a path placeholder and "query.<name>" for a query parameter (plan
@@ -17,6 +17,7 @@ use Symfony\Component\HttpFoundation\Request;
  * - int $name is required: the path placeholder of that name, else the query string.
  * - ?int $name = null is an optional query parameter; null when absent.
  * - bool $name = false is a query parameter; the PHP default when absent.
+ * - string $name = 'x' and ?string $name = null are query parameters, passed on as they are.
  *
  * A parsed value replaces the request attribute of the parameter's name (the
  * string of the path), so the RequestAttributeValueResolver passes it on. A
@@ -58,6 +59,7 @@ final class RequestParameters
         $parsed = match ($type->getName()) {
             'int' => RequestParams::integer($raw, $location),
             'bool' => RequestParams::boolean($raw, $location),
+            'string' => $raw,
             default => null,
         };
         if ($parsed !== null) {

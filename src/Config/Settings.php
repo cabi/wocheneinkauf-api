@@ -19,6 +19,9 @@ final readonly class Settings
     /** The largest accepted image, in bytes (config.MAX_IMAGE_BYTES). */
     public const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
+    /** The largest accepted thumbnail, in bytes (config.MAX_THUMB_BYTES). */
+    public const MAX_THUMB_BYTES = 200 * 1024;
+
     public function __construct(
         public string $imagesDir,
         public string $apiPrefix,

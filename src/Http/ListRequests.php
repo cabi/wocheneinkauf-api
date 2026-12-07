@@ -9,10 +9,11 @@ use App\Exception\ApiException;
 use App\Links\LinkParser;
 
 /**
- * The request rules of the list and item routes: the small helpers of
+ * The request rules of the list, item and photo routes: the small helpers of
  * app/main.py (normalize, normalize_author, split_bulk, check_length,
- * clean_note, resolve_text, list_name). A helper returns the value the route
- * stores, or throws the 400 the Python API answers.
+ * clean_note, resolve_text, list_name) and the label rule of rename_photo. A
+ * helper returns the value the route stores, or throws the 400 the Python API
+ * answers.
  *
  * @phpstan-import-type TextEmoji from \App\Store\Store
  */
@@ -128,6 +129,18 @@ final readonly class ListRequests
         }
 
         return $name;
+    }
+
+    /** A photo label: normalized and 1 to 200 characters long (Python's `rename_photo`). */
+    public function label(string $raw): string
+    {
+        $label = $this->normalize($raw);
+        $length = mb_strlen($label);
+        if ($length < 1 || $length > self::MAX_TEXT_LENGTH) {
+            throw ApiException::invalidLabel();
+        }
+
+        return $label;
     }
 
     private static function trim(string $raw): string
