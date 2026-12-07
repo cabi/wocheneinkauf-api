@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Emoji\EmojiWords;
 use App\Tests\ApiTestCase;
 use PHPUnit\Framework\Assert;
 
@@ -81,5 +82,30 @@ describe('test_emojis.py', function (): void {
         foreach ($words as [$text, $emoji]) {
             expect(EmojiTestHelpers::emojiFor($text))->toBe($emoji, $text);
         }
+    });
+});
+
+describe('App\Emoji\EmojiWords', function (): void {
+    it('lists the 641 words sorted by casefolded word, with the hash Python pins', function (): void {
+        $words = ApiTestCase::serviceContainer()->get(EmojiWords::class);
+        $list = $words->words();
+
+        $casefold = static fn (string $word): string => mb_convert_case($word, MB_CASE_FOLD, 'UTF-8');
+        $titles = array_column($list, 'word');
+        $sorted = $titles;
+        usort($sorted, static fn (string $a, string $b): int => strcmp($casefold($a), $casefold($b)));
+
+        expect($list)->toHaveCount(641)
+            ->and($titles)->toBe($sorted)
+            ->and(array_slice($list, 0, 3))->toBe([
+                ['word' => 'Ale', 'emoji' => '🍺'],
+                ['word' => 'Almond milk', 'emoji' => '🌰'],
+                ['word' => 'Almonds', 'emoji' => '🥜'],
+            ])
+            ->and(array_slice($list, -2))->toBe([
+                ['word' => 'Äpfel', 'emoji' => '🍎'],
+                ['word' => 'Öl', 'emoji' => '🫗'],
+            ])
+            ->and($words->wordsHash())->toBe('3684f67e2dca7817');
     });
 });
