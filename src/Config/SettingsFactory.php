@@ -34,7 +34,7 @@ final class SettingsFactory
             throw new ConfigurationException('privacy notice is on: set WOCHENEINKAUF_OPERATOR and WOCHENEINKAUF_CONTACT (name and contact of whoever runs this server), or disable the notice with WOCHENEINKAUF_PRIVACY=off');
         }
         return new Settings(
-            imagesDir: self::string($env, 'IMAGES') ?? dirname(__DIR__, 2).self::DEFAULT_IMAGES_DIR,
+            imagesDir: self::imagesDir($env),
             apiPrefix: self::normalizePrefix($env[self::ENV_PREFIX.'API_PREFIX'] ?? '/'),
             apiUrl: self::url($env, 'API_URL'),
             shareUrl: self::url($env, 'SHARE_URL'),
@@ -56,6 +56,20 @@ final class SettingsFactory
             contact: $contact,
             privacyFile: self::string($env, 'PRIVACY_FILE'),
         );
+    }
+
+    /**
+     * WOCHENEINKAUF_IMAGES, with "%kernel.project_dir%" standing for the project directory
+     * (.env, deploy/.env.production.local.example), or var/images below the project. Every
+     * other percent sign is part of the path, as in the Python source.
+     *
+     * @param array<string, string> $env
+     */
+    private static function imagesDir(array $env): string
+    {
+        $projectDir = dirname(__DIR__, 2);
+
+        return str_replace('%kernel.project_dir%', $projectDir, self::string($env, 'IMAGES') ?? $projectDir.self::DEFAULT_IMAGES_DIR);
     }
 
     /**

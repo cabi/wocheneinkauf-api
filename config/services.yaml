@@ -46,7 +46,7 @@ services:
         factory: [App\Config\SettingsFactory, 'load']
         arguments:
             $env:
-                WOCHENEINKAUF_IMAGES: '%env(default:wocheneinkauf.unset:resolve:WOCHENEINKAUF_IMAGES)%'
+                WOCHENEINKAUF_IMAGES: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_IMAGES)%'
                 WOCHENEINKAUF_API_PREFIX: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_API_PREFIX)%'
                 WOCHENEINKAUF_API_URL: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_API_URL)%'
                 WOCHENEINKAUF_SHARE_URL: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_SHARE_URL)%'

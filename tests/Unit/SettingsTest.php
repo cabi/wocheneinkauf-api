@@ -228,6 +228,15 @@ describe('test_config.py', function (): void {
         expect($explicit)->toBe($default);
     });
 
+    it('extra: "%kernel.project_dir%" in WOCHENEINKAUF_IMAGES names the project directory, and every other percent sign is part of the path', function (): void {
+        $settings = SettingsTestHelpers::load(SettingsTestHelpers::env(['WOCHENEINKAUF_IMAGES' => '%kernel.project_dir%/var/images']));
+        expect(SettingsTestHelpers::get($settings, 'imagesDir'))->toBe(dirname(__DIR__, 2).'/var/images');
+
+        // A literal percent sign, as in a directory name, is no placeholder (deploy/.env.production.local.example).
+        $settings = SettingsTestHelpers::load(SettingsTestHelpers::env(['WOCHENEINKAUF_IMAGES' => '/data/100%/img']));
+        expect(SettingsTestHelpers::get($settings, 'imagesDir'))->toBe('/data/100%/img');
+    });
+
     it('test_prefix_normalized — the API prefix becomes a path that starts with one slash and has no trailing slash', function (): void {
         $cases = [
             ['/', ''],
