@@ -14,16 +14,22 @@ use Symfony\Component\Dotenv\Exception\FormatException;
  *
  * Usage, inside the ddev web container or through "make release":
  *   php tools/build-release.php [--env-file=<file>] [--out=<dir>] [--build-web]
+ *   php tools/build-release.php --env-only [--env-file=<file>] [--out=<dir>]
  *
  * Defaults: --env-file=deploy/.env.production.local --out=var/release
  *
  * Exit codes:
- *   0  release built
+ *   0  release built, or the env file of an existing release written
  *   1  build refused (missing input, invalid configuration) or failed
  *
  * The release is the application with a production vendor/ directory and
  * .env.local.php compiled from the given env file. Nothing else is needed on
  * the server, and no .env file is part of it.
+ *
+ * --env-only writes .env.local.php into an existing release directory, after
+ * the same checks, and copies nothing. The deployment pipeline
+ * (docs/08-deployment.md, section "Deployment with GitHub Actions") keeps the
+ * env file out of the release it passes around, because the file holds secrets.
  */
 
 final class BuildRelease
@@ -32,20 +38,26 @@ final class BuildRelease
         Build a release directory for the FTP deployment.
 
         Usage:
-          php tools/build-release.php [options]   (inside ddev, or: make release)
+          php tools/build-release.php [options]          (inside ddev, or: make release)
+          php tools/build-release.php --env-only [options]
 
         Options:
           --env-file=<file>  env file with the production configuration
                              (default: deploy/.env.production.local; template:
                              deploy/.env.production.local.example)
-          --out=<dir>        release directory, inside var/ (default: var/release)
+          --out=<dir>        release directory, inside var/ (default: var/release);
+                             with --env-only the directory of an existing release
           --build-web        run the web client build (npm run build in web/) first
+          --env-only         only write .env.local.php into the release directory,
+                             after the checks of the full build
           -h, --help         show this help
 
         TXT;
 
     private const DEFAULT_ENV_FILE = 'deploy/.env.production.local';
     private const DEFAULT_OUT = 'var/release';
+
+    private const ENV_FILE_HINT = 'Configuration file. Copy deploy/.env.production.local.example to deploy/.env.production.local and fill it in.';
 
     /**
      * @param list<string> $args command line arguments without the script name
@@ -78,6 +90,11 @@ final class BuildRelease
             $options = self::parseOptions($args);
             $envFile = self::absolutePath($projectDir, $options->envFile);
             $out = self::releaseDir($projectDir, $options->out);
+            if ($options->envOnly) {
+                self::writeEnvFile($projectDir, $envFile, $out);
+
+                return 0;
+            }
             self::prepare($projectDir, $envFile, $options->buildWeb);
             try {
                 self::assemble($projectDir, $envFile, $out);
@@ -101,11 +118,11 @@ final class BuildRelease
     private static function parseOptions(array $args): BuildOptions
     {
         $values = ['--env-file' => self::DEFAULT_ENV_FILE, '--out' => self::DEFAULT_OUT];
-        $buildWeb = false;
+        $flags = ['--build-web' => false, '--env-only' => false];
         for ($i = 0, $count = \count($args); $i < $count; ++$i) {
             $arg = $args[$i];
-            if ($arg === '--build-web') {
-                $buildWeb = true;
+            if (isset($flags[$arg])) {
+                $flags[$arg] = true;
                 continue;
             }
             $equals = strpos($arg, '=');
@@ -122,8 +139,19 @@ final class BuildRelease
             }
             $values[$name] = $value;
         }
+        self::checkFlags($flags);
 
-        return new BuildOptions($values['--env-file'], $values['--out'], $buildWeb);
+        return new BuildOptions($values['--env-file'], $values['--out'], $flags['--build-web'], $flags['--env-only']);
+    }
+
+    /**
+     * @param array<string, bool> $flags
+     */
+    private static function checkFlags(array $flags): void
+    {
+        if ($flags['--build-web'] && $flags['--env-only']) {
+            throw new BuildException('Option --build-web has no effect together with --env-only, which writes the env file only. Drop one of the two.');
+        }
     }
 
     /** A path as given on the command line: absolute, or relative to the project directory. */
@@ -152,7 +180,7 @@ final class BuildRelease
     /** Checks everything that must be in place before the release is assembled. */
     private static function prepare(string $projectDir, string $envFile, bool $buildWeb): void
     {
-        self::assertReadableFile($envFile, 'Configuration file. Copy deploy/.env.production.local.example to deploy/.env.production.local and fill it in.');
+        self::assertReadableFile($envFile, self::ENV_FILE_HINT);
         self::assertReadableFile($projectDir.'/composer.json', 'composer.json');
         self::assertReadableFile($projectDir.'/composer.lock', 'composer.lock');
         self::assertExecutable('composer', 'Composer is part of the ddev web container: run "make release" or "ddev exec php tools/build-release.php".');
@@ -205,14 +233,9 @@ final class BuildRelease
         FileTools::removeTree($staging);
         $env = EnvFile::read($envFile, $projectDir);
         ReleaseTree::installDependencies($projectDir, $staging);
-        // Composer prepends the autoloader it registers, so the application
-        // classes now come from the release, not from the development copy.
-        require $staging.'/vendor/autoload.php';
-
-        $env->validate($staging);
+        self::compileEnvFile($env, $staging);
         ReleaseTree::copyApplication($projectDir, $staging);
         ReleaseTree::appendHttpsRedirect($staging.'/public', $env->variables['DEFAULT_URI'] ?? '');
-        FileTools::writeFile($staging.'/.env.local.php', $env->toPhp(), 0600);
         $release = ReleaseTree::writeReleaseFile($staging.'/RELEASE', $projectDir, $env->path, $staging);
         foreach (['var/cache', 'var/log', 'var/images'] as $dir) {
             FileTools::mkdir($staging.'/'.$dir);
@@ -236,6 +259,33 @@ final class BuildRelease
             str_replace("\n", "\n  ", trim($release)),
         );
         fwrite(STDOUT, $text);
+    }
+
+    /** The --env-only mode: the env file of an existing release directory, nothing else. */
+    private static function writeEnvFile(string $projectDir, string $envFile, string $releaseDir): void
+    {
+        self::assertReadableFile($envFile, self::ENV_FILE_HINT);
+        if (!is_file($releaseDir.'/vendor/autoload.php')) {
+            throw new BuildException('vendor/autoload.php is missing in '.FileTools::displayPath($projectDir, $releaseDir).'. --env-only needs an existing release directory with its vendor/ directory.');
+        }
+        self::compileEnvFile(EnvFile::read($envFile, $projectDir), $releaseDir);
+        fwrite(STDOUT, sprintf(
+            "Env file written: %s\n  Next: upload it into the release directory on the server, see docs/08-deployment.md.\n",
+            FileTools::displayPath($projectDir, $releaseDir.'/.env.local.php'),
+        ));
+    }
+
+    /**
+     * Checks the configuration with the classes of the release, which its
+     * autoloader provides, and writes .env.local.php. Composer prepends the
+     * autoloader it registers, so the application classes then come from the
+     * release, not from the development copy.
+     */
+    private static function compileEnvFile(EnvFile $env, string $releaseDir): void
+    {
+        require $releaseDir.'/vendor/autoload.php';
+        $env->validate($releaseDir);
+        FileTools::writeFile($releaseDir.'/.env.local.php', $env->toPhp(), 0600);
     }
 
     private static function describe(\Throwable $e): string
@@ -471,6 +521,8 @@ final class ReleaseTree
         '--classmap-authoritative', '--no-scripts', '--no-interaction', '--no-progress',
     ];
 
+    private const LOADER_SUFFIX = 'WocheneinkaufRelease';
+
     private const HTTPS_REDIRECT_MARKER = '# Added by tools/build-release.php because DEFAULT_URI is https: redirect plain HTTP.';
 
     private const HTTPS_REDIRECT = self::HTTPS_REDIRECT_MARKER."\n"
@@ -493,7 +545,7 @@ final class ReleaseTree
     {
         $composerDir = $staging.'/composer';
         FileTools::mkdir($composerDir);
-        FileTools::copyFile($projectDir.'/composer.json', $composerDir.'/composer.json');
+        FileTools::writeFile($composerDir.'/composer.json', self::releaseComposerJson($projectDir.'/composer.json'));
         FileTools::copyFile($projectDir.'/composer.lock', $composerDir.'/composer.lock');
         FileTools::copyTree($projectDir.'/src', $composerDir.'/src');
 
@@ -506,6 +558,38 @@ final class ReleaseTree
             }
         }
         FileTools::removeTree($composerDir);
+    }
+
+    /**
+     * composer.json of the release with a fixed "config.autoloader-suffix".
+     * Without a suffix, Composer names the classes of an autoloader after the
+     * content hash of composer.lock, so a vendor/ directory installed from the
+     * same composer.lock has the same class names as the autoloader of the
+     * release. assemble() loads both autoloaders in one process, which then
+     * fails with "Cannot redeclare class ComposerAutoloaderInit...".
+     */
+    public static function releaseComposerJson(string $composerJson): string
+    {
+        $contents = file_get_contents($composerJson);
+        if ($contents === false) {
+            throw new BuildException("Cannot read $composerJson.");
+        }
+        try {
+            $json = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new BuildException("$composerJson is not valid JSON: {$e->getMessage()}", 0, $e);
+        }
+        if (!is_array($json)) {
+            throw new BuildException("$composerJson must be a JSON object.");
+        }
+        $config = $json['config'] ?? [];
+        if (!is_array($config)) {
+            throw new BuildException("The \"config\" key of $composerJson must be a JSON object too.");
+        }
+        $config['autoloader-suffix'] = self::LOADER_SUFFIX;
+        $json['config'] = $config;
+
+        return json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n";
     }
 
     public static function copyApplication(string $projectDir, string $staging): void
@@ -793,8 +877,17 @@ final readonly class BuildOptions
         public string $envFile,
         public string $out,
         public bool $buildWeb,
+        public bool $envOnly,
     ) {
     }
 }
 
-exit(BuildRelease::main(array_slice($argv, 1), dirname(__DIR__)));
+/*
+ * The script runs when it is started. tests/Unit/ReleaseComposerJsonTest.php
+ * includes the file to call ReleaseTree::releaseComposerJson() instead.
+ */
+$arguments = $_SERVER['argv'] ?? [];
+$arguments = is_array($arguments) ? array_values(array_filter($arguments, 'is_string')) : [];
+if (PHP_SAPI === 'cli' && realpath($arguments[0] ?? '') === __FILE__) {
+    exit(BuildRelease::main(array_slice($arguments, 1), dirname(__DIR__)));
+}
