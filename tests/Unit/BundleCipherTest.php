@@ -14,6 +14,14 @@ use PHPUnit\Framework\Assert;
  *
  * The store and HTTP tests of the same file are in tests/Api/BundlesTest.php.
  *
+ * Python fixtures: the "python fixture" tests pin seal(), tokenHash() and
+ * unseal() to the bytes that `app.bundles` of wocheneinkauf-api-docker
+ * (Python 3.14) produces. Each payload and token hash is the output of
+ * `python3 -c "import app.bundles as b; print(b.seal(token, codes).hex()); print(b.token_hash(token))"`:
+ *
+ * - python fixture — seal() reproduces the Python payload byte for byte
+ * - python fixture — unseal() opens the Python payload, and rejects grouped codes like Python
+ *
  * Python module `app.bundles` (functions) -> `App\Bundle\BundleCipher` with static methods:
  *
  * - generate(): string, a normalized list code
@@ -94,5 +102,33 @@ describe('test_bundles.py', function (): void {
         $token = BundleCipherTestHelpers::CIPHER::generate();
 
         expect(BundleCipherTestHelpers::CIPHER::tokenHash($token))->not->toBe(BundleCipherTestHelpers::hex(BundleCipherTestHelpers::key($token)));
+    });
+
+    it('python fixture — seal() reproduces the Python payload byte for byte', function (): void {
+        // [token, codes, token_hash(token), seal(token, codes).hex()]
+        $fixtures = [
+            ['aaaa-bbbb-cccc-dddd-eeee-ff', ['aaaa-bbbb-cccc-dddd-eeee-ff', 'zzzz-zzzz-zzzz-zzzz-zzzz-zz'], 'a6c9b4605d3dc1a568d9df2ea2a5063ce57b3e22b972fcf2d09d7ad785a760c4', 'a0dea39e8ec72bbfcb4adfe9c364abcd40c74e495b3a1f655695a74a14aa3128a205c094be8e8363d1f9f38d9d121fef253dd8365badae39beb38805ad'],
+            ['2307-kmg6-pq5r-7zzz-7zzz-7z', ['7kq2m9xd1c4b6g8h0j2k4m6npq', 'zzzzzzzzzzzzzzzzzzzzzzzzzz'], '3224d4a2dac4f5c5fa7c48ce848b2428feff0f4c74ec806a54e62d16078aabe0', 'd73358d385481655d7548b35381ba4031783a192ee5be93dd0f1609bd80def69860251dc50dfe44222b53b90a954d9c3dbe6847ef353cc658c670a'],
+        ];
+
+        foreach ($fixtures as [$token, $codes, $tokenHash, $payload]) {
+            expect(BundleCipherTestHelpers::hex(BundleCipherTestHelpers::CIPHER::seal($token, $codes)))->toBe($payload, $token)
+                ->and(BundleCipherTestHelpers::CIPHER::tokenHash($token))->toBe($tokenHash, $token);
+        }
+    });
+
+    it('python fixture — unseal() opens the Python payload, and rejects grouped codes like Python', function (): void {
+        $payload = hex2bin('d73358d385481655d7548b35381ba4031783a192ee5be93dd0f1609bd80def69860251dc50dfe44222b53b90a954d9c3dbe6847ef353cc658c670a');
+        Assert::assertNotFalse($payload);
+
+        expect(BundleCipherTestHelpers::CIPHER::unseal('2307-kmg6-pq5r-7zzz-7zzz-7z', $payload))
+            ->toBe(['7kq2m9xd1c4b6g8h0j2k4m6npq', 'zzzzzzzzzzzzzzzzzzzzzzzzzz']);
+
+        // The codes of the first fixture are in grouped form, which unseal() rejects as Python's unseal() does.
+        $grouped = hex2bin('a0dea39e8ec72bbfcb4adfe9c364abcd40c74e495b3a1f655695a74a14aa3128a205c094be8e8363d1f9f38d9d121fef253dd8365badae39beb38805ad');
+        Assert::assertNotFalse($grouped);
+
+        expect(static fn (): array => BundleCipherTestHelpers::CIPHER::unseal('aaaa-bbbb-cccc-dddd-eeee-ff', $grouped))
+            ->toThrow(ValueError::class);
     });
 });
