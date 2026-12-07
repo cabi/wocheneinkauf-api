@@ -60,7 +60,7 @@ also creates and grants the database on every `ddev start`.
 ## Writing tests
 
 Pest is the test framework; every test folder (`tests/Api`, `tests/Unit`,
-`tests/Store`) binds to `App\Tests\ApiTestCase`, which extends Symfony's
+`tests/Store`, `tests/Setup`) binds to `App\Tests\ApiTestCase`, which extends Symfony's
 `WebTestCase`. Before each test the base case:
 
 - applies `tests/Support/schema.sql` (idempotent) and resets every table:
@@ -109,6 +109,13 @@ only the web shell and the setup endpoint stay available.
 ## Documentation
 
 Design, OpenAPI draft, C4 model and glossary live in [`docs/`](docs/README.md).
+
+The port is verified against the test suite of the Python implementation:
+[`docs/07-test-map.md`](docs/07-test-map.md) maps every pytest function to the
+Pest case that ports it, and `make coverage` checks that no function of the
+Python suite is missing from the map. The behaviour that differs on purpose is
+listed in [`docs/01-spec.md`](docs/01-spec.md) under "Differences unavoidable
+in the target".
 
 ## Deployment
 

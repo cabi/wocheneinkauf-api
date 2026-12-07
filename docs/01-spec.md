@@ -19,11 +19,20 @@ value is a leading path segment (`/prefix`), never with a trailing slash
 - A domain failure is `{"detail": "<key>"}` with the exact key from the Error
   catalogue. These keys are normative; the PHP port must reproduce them
   verbatim.
-- Missing, extra or wrong-typed fields are rejected by the framework with
-  status `422`. The Python shape is FastAPI's validation body
-  `{"detail": [{"type", "loc", "msg", "input"}]}`; the PHP shape may differ
-  (framework-defined). The conditions that trigger `422` are normative, the
-  body shape is not.
+- Missing or wrong-typed fields are rejected by the framework with status
+  `422`. Extra fields are ignored: the request models are plain pydantic
+  models with the default configuration (`app/main.py:83-148`), and an
+  unknown query parameter is ignored too. A wrong type is a value that
+  pydantic cannot coerce. An integer field also takes `true`, `5.0`, `1e3`
+  and the strings `"5"`, `" 5 "` or `"5_000"`; a boolean field also takes
+  `1`, `0`, `1.0` and the strings `true`, `false`, `1`, `0`, `on`, `off`,
+  `yes`, `no`, `t`, `f`, `y` and `n` in any case
+  (`src/Http/JsonBody.php:135-223`, `tests/Api/LaxJsonTest.php:139-293`).
+  Python answers FastAPI's validation body
+  `{"detail": [{"type", "loc", "msg", "input"}]}`. The PHP port answers one
+  string, `{"detail": "<loc>: <msg>"}`, for the first error only
+  (difference 10). The conditions that trigger `422` are normative, the body
+  shape is not.
 - Headers: `X-Wocheneinkauf-List` (current list code), `X-Wocheneinkauf-Target-List`
   (transfer target code), `X-Wocheneinkauf-Bundle` (bundle token). Codes are
   never sent in URLs.
@@ -57,10 +66,11 @@ value is a leading path segment (`/prefix`), never with a trailing slash
   }
   ```
   `version` is the server version (`app/main.py:54`). `api_url` and `share_url`
-  are the configured values, empty strings when unset. `privacy` is `null` when
-  the privacy notice is disabled, otherwise an object with the hash that covers
-  all rendered language variants (`app/privacy.py:91-92`). `words_hash` is the
-  hash of the word list, see `GET /words`.
+  are the configured values with a trailing slash stripped, or `null` when the
+  variable is unset or empty (`app/config.py:59-61,101-102`). `privacy` is
+  `null` when the privacy notice is disabled, otherwise an object with the
+  hash that covers all rendered language variants (`app/privacy.py:91-92`).
+  `words_hash` is the hash of the word list, see `GET /words`.
 - **Errors:** none.
 - **Side effects:** none.
 - **Tests:** `tests/test_api.py::test_info_defaults`,
@@ -116,8 +126,8 @@ value is a leading path segment (`/prefix`), never with a trailing slash
   {"code": "x7kt-3m9v-q2rc-58hb-f4jd-6nwp-z0", "name": "Einkauf"}
   ```
   The code is 26 characters from a Crockford-ish alphabet, grouped 4-4-4-4-4-4-2
-  (`app/codes.py:14-16,39-42`), drawn from 128 random bits with the lowest two
-  bits zeroed (`app/codes.py:22-29`). Only the SHA-256 hash of the normalised
+  (`app/codes.py:14-16,39-42`), drawn from 128 random bits shifted left by two
+  (`app/codes.py:22-28`). Only the SHA-256 hash of the normalised
   code is stored (`app/main.py:372-376`, `app/codes.py:44-46`). A hash
   collision draws a new code, up to 3 attempts; then
   `500` `{"detail": "could not create list"}` (`app/main.py:377-380`).
@@ -662,7 +672,7 @@ value is a leading path segment (`/prefix`), never with a trailing slash
 - **Auth:** `X-Wocheneinkauf-List` header; consumes the `writes` bucket.
 - **Request:** body `{"label": "<string>"}`. Normalised; empty or longer than
   200 characters → `400` `{"detail": "label must be 1-200 characters"}`
-  (`app/main.py:600-602`). The label is resolved like item text: a typed
+  (`app/main.py:601-605`). The label is resolved like item text: a typed
   emoji wins, else the automatic one; it is stored as emoji + text
   (`app/main.py:603-604`).
 - **Success:** `200`
@@ -710,7 +720,13 @@ value is a leading path segment (`/prefix`), never with a trailing slash
   `400` `{"detail": "size must be full or thumb"}` (`app/main.py:628-630`).
 - **Success:** `200` `image/jpeg` with `Cache-Control: no-store`. `thumb`
   serves the thumbnail file when the row has one and the file exists,
-  otherwise the full image (`app/main.py:631-640`).
+  otherwise the full image (`app/main.py:631-640`). Starlette's `FileResponse`
+  sends the file (`app/main.py:643`; checked with Starlette 1.10.0), so the
+  response carries `ETag`, `Last-Modified` and `Accept-Ranges: bytes`, a
+  `Range` header gets `206` (one part or `multipart/byteranges`) or `416`,
+  and `If-None-Match` and `If-Modified-Since` are ignored, so the file is
+  sent again with `200` (`src/Photo/ImageResponse.php:11-21`,
+  `tests/Api/ImageConditionalTest.php:45-196`).
 - **Errors:**
   - `400` `{"detail": "size must be full or thumb"}`.
   - `404` `{"detail": "image not found"}` for an unknown name or a file
@@ -750,22 +766,26 @@ value is a leading path segment (`/prefix`), never with a trailing slash
 - **Auth:** none.
 - **Request:** none.
 - **Success:** with a prefix `P`, `GET P` redirects with `308` to `P/`
-  (`app/webclient.py:43-45`). `GET P/` serves the built `index.html` with the
+  (`app/webclient.py:40-44`). `GET P/` serves the built `index.html` with the
   placeholder `__WOCHENEINKAUF_POLL_SECONDS__` replaced by the configured
-  `long_poll_seconds` (`app/webclient.py:25-41`). Static assets are served
+  `long_poll_seconds` (`app/webclient.py:24-38`). Static assets are served
   from the web build directory only.
 - **Errors:**
   - `503` with HTML body
     `<h1>Wocheneinkauf</h1><p>Webclient nicht gebaut / Web client not built. Run npm ci and npm run build in web/.</p>`
-    when the web build is missing (`app/webclient.py:27-31`).
+    when the web build is missing (`app/webclient.py:28-32`).
   - `404` for anything else: paths outside the web directory, dotfiles
     (`resource.startswith(".")`), and `index.html` as a resource
     (`app/webclient.py:47-61`).
-- **Side effects:** every web response carries a strict Content-Security-Policy,
+- **Side effects:** the web shell (its `503` page included) and every served
+  asset carry a strict Content-Security-Policy,
   `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and
   `Cache-Control: no-cache`; hashed asset filenames
   (pattern `-<8 hex chars>.`) additionally get
-  `Cache-Control: public, max-age=31536000, immutable` (`app/webclient.py:10-20,47-61`).
+  `Cache-Control: public, max-age=31536000, immutable`
+  (`app/webclient.py:10-20,28-32,38,57-60`). The `404` of the catch-all route
+  is raised as a plain `HTTPException` (`app/webclient.py:56`), so it carries
+  neither the security headers nor a `Cache-Control` header.
   A middleware forces `Cache-Control: no-store` on API-looking requests: any
   request with an `X-Wocheneinkauf-List` header, and any path whose first
   segment after the prefix is `lists`, `list`, `items`, `photos`, `images` or
@@ -792,8 +812,8 @@ needs a restart.
 | `WOCHENEINKAUF_DB_PATH` | `/data/wocheneinkauf.db` | SQLite file path |
 | `WOCHENEINKAUF_IMAGES_DIR` | `<db parent>/images` | photo directory |
 | `WOCHENEINKAUF_API_PREFIX` | empty | normalised to `/segment` or empty, no trailing slash (`app/config.py:75-77`) |
-| `WOCHENEINKAUF_API_URL` | empty | published in `GET /info`, trailing slash stripped (`app/config.py:59-61`) |
-| `WOCHENEINKAUF_SHARE_URL` | empty | published in `GET /info`, trailing slash stripped |
+| `WOCHENEINKAUF_API_URL` | empty | `null` in `GET /info` when unset, otherwise the value with the trailing slash stripped (`app/config.py:59-61`) |
+| `WOCHENEINKAUF_SHARE_URL` | empty | `null` in `GET /info` when unset, otherwise the value with the trailing slash stripped |
 | `WOCHENEINKAUF_LONG_POLL_SECONDS` | `25` | integer ≥ 1 |
 | `WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES` | `60` | integer ≥ 1 |
 | `WOCHENEINKAUF_CLEANUP_EMPTY_DAYS` | `30` | 0 disables the rule |
@@ -812,7 +832,6 @@ needs a restart.
 | `WOCHENEINKAUF_CONTACT` | unset | required when privacy is on |
 | `WOCHENEINKAUF_PRIVACY_FILE` | unset | custom Markdown template (with placeholders) replacing the bundled text |
 
-Validation failures are configuration errors: integers must be ASCII digits
 Validation failures are configuration errors: integers must be ASCII digits
 (anything else is rejected with
 `<key> must be an integer >= <minimum>, got <raw>`; `app/config.py:64-72`),
@@ -839,7 +858,7 @@ Startup also launches the cleanup loop (runs once immediately, then every
 
 - A list code is 26 characters over
   `0123456789abcdefghjkmnpqrstvwxyz` (Crockford-style, no `i`, `l`, `o`, `u`).
-  Generation draws 128 random bits, zeroes the lowest two bits and maps 5-bit
+  Generation draws 128 random bits, shifts them left by two and maps 5-bit
   groups to the alphabet; the canonical form groups digits 4-4-4-4-4-4-2 with
   hyphens (`app/codes.py:14-29,39-42`).
 - Normalisation accepts any case, arbitrary whitespace and hyphens, and maps
@@ -1034,22 +1053,24 @@ Startup also launches the cleanup loop (runs once immediately, then every
   acceptable), falling back to `en`; the response is
   `text/markdown; charset=utf-8` with `Vary: Accept-Language`
   (`app/main.py:343-354`, `app/landing.py:7-24`).
-- Web serving: see the "Web client" section. All web responses carry the
-  strict CSP, no-referrer, nosniff and no-cache headers; private API
+- Web serving: see the "Web client" section. The web shell and the served
+  assets carry the strict CSP, no-referrer, nosniff and no-cache headers; the
+  bare `404` of the catch-all route carries none of them; private API
   responses are `no-store`; hashed assets are immutable for a year.
 - The OpenAPI endpoints are disabled entirely (no `/docs`, no `/openapi.json`;
   `app/main.py:764-770`).
 
 ## Portability notes for PHP
 
-The target is PHP 8.4 with Symfony 8 and API Platform 5, Doctrine on
+The target is PHP 8.4 with Symfony 8.2 and Doctrine DBAL 4 on
 MariaDB 10.11, served behind Apache with PHP-FPM. Mapping decisions:
 
-- Straight resource routes (`GET /list`, `PATCH /list`, `POST /items`, ...)
-  may use API Platform resources; the non-resource routes (`/healthz`,
-  `/info`, `/words`, `/privacy`, `/events`, transfer endpoints, `/bundle`,
-  web client) are plain controllers. The wire contract above decides, not
-  the framework's preference.
+- Every endpoint is a Symfony controller with attribute routes, the
+  resource-like routes (`GET /list`, `PATCH /list`, `POST /items`, ...)
+  included. The port uses no API Platform resources and no ORM entities:
+  `config/routes.yaml:1-13` loads `src/Controller/` and `src/Web/`, and the store
+  runs explicit SQL over Doctrine DBAL (`config/packages/doctrine.yaml:2`). The
+  wire contract above decides, not the framework's preference.
 - SQLite's `ON CONFLICT DO NOTHING`, partial unique index
   (`WHERE photo_id IS NULL`) and `AUTOINCREMENT` behaviour must be reproduced
   on MariaDB: a unique index on `(list_id, text_key)` filtered by
@@ -1066,35 +1087,128 @@ MariaDB 10.11, served behind Apache with PHP-FPM. Mapping decisions:
 - Swagger UI is disabled in production; `/docs.json` (the OpenAPI document of
   this spec) is exposed in development only.
 - Deployment is FTP-based. While a schema migration is pending, a
-  token-protected migration endpoint runs the migrations; until they are
-  done, the application answers every request with
-  `503` `{"detail": "schema_outdated"}`.
-- Cleanup runs after the response, through a `kernel.terminate` listener
-  (lazily), not from a long-running Python process.
+  token-protected migration endpoint (`POST P/setup/migrate`,
+  difference 5) runs the migrations; until they are done, the application
+  answers every API request with
+  `503` `{"detail": "schema_outdated"}` and `Cache-Control: no-store`, while
+  the web shell and the endpoint itself stay available
+  (`src/Http/SchemaGateListener.php:15-21`).
+- Cleanup runs after the response, through a `kernel.terminate` listener,
+  not from a long-running Python process. The time of the last pass is kept
+  in the database, so the pass runs at most once per interval across all
+  worker processes, and no pass runs while a migration is pending
+  (`src/Cleanup/CleanupTerminateListener.php:15-27`).
 - Long-poll wake-up: PHP has no in-process notifier across FPM workers, so
   `GET /events` polls the list revision in the database about once per
   second until the deadline.
-- Rate limits use Symfony's RateLimiter with database-backed storage keyed by
-  a salted hash of the client address.
+- Rate limits use the port's own continuous token bucket, the algorithm of
+  `app/ratelimit.py:21-52`, in `src/RateLimit/ContinuousBucketLimiter.php:33-66`.
+  The bucket state lives in a Symfony cache pool over the `rate_buckets` table,
+  under a key that is the salted hash of the client address
+  (`config/services.yaml:92-104`, `src/RateLimit/ClientKeyHasher.php:50-54`).
 - Pest replaces pytest; the test names listed in this spec are the acceptance
   map for the port. The Python CLI is out of scope for the port.
 
+### Wire rules pinned by the port's tests
+
+The test suite of the port pins edge rules of the Python service that the
+endpoint sections above do not spell out. Each rule holds for both
+implementations:
+
+- A path with a trailing slash (`P/healthz/`) fits no route and ends in the
+  web catch-all, which answers `404` `{"detail": "Not Found"}` without the
+  security headers and without `Cache-Control`, unless the first path
+  section is a private one (`app/webclient.py:46-56,62-70`,
+  `src/Http/RouterParityListener.php:55-57`,
+  `tests/Api/RouterParityTest.php:52-65`).
+- No route of `app/main.py` lists `HEAD` (`app/main.py:321-712`), so `HEAD`
+  answers `405` with an `Allow` header and an empty body
+  (`src/Http/RouterParityListener.php:48-53`,
+  `tests/Api/RouterParityTest.php:66-88`). Every `405` carries `Allow` with
+  the methods of the first route the path fits
+  (`src/Http/ApiErrorListener.php:38-44`).
+- Responses that get no `Cache-Control` header in Python get none in the
+  port: `GET /healthz`, `/info`, `/words`, `/privacy`, `GET /bundle`,
+  `POST /bundles` and the catch-all `404` outside the private sections. The
+  middleware of `app/webclient.py:62-70` adds `no-store` only to
+  API-looking paths, and the port removes the `Cache-Control` value that
+  Symfony computes for a response without one
+  (`src/Http/FrameworkDefaultsListener.php:36,43-45`,
+  `tests/Api/ResponseHeadersTest.php:48-68`).
+- `GET P` (the prefix without trailing slash) answers `308` with an empty
+  body (`app/webclient.py:40-44`, `src/Web/PrefixRedirectListener.php:35-43`,
+  `tests/Api/ResponseHeadersTest.php:87-104`).
+- `GET /privacy?lang[]=de` is a list value, which counts as absent, so the
+  language is picked from `Accept-Language` (`app/main.py:345-347`,
+  `src/Controller/PrivacyController.php:32-36`,
+  `tests/Api/PrivacyTest.php:29-45`).
+- A header that reaches the server as one joined value, such as
+  `X-Wocheneinkauf-List: <code>, bogus`, is normalised as a whole and
+  answers `404` (`app/main.py:277-285`,
+  `tests/Api/AuthConformanceTest.php:224-246`).
+- JSON bodies are sent as raw UTF-8 with unescaped slashes
+  (`src/Http/ApiResponse.php:16`, `tests/Api/JsonEncodingTest.php:16-47`).
+
 ## Differences unavoidable in the target
 
-Only these implementation differences are accepted; every wire result and
-state transition stays identical:
+Only these implementation differences are accepted; every other wire result
+and state transition is identical:
 
-1. Long-poll wake-up: the PHP target polls the database revision about once
-   per second instead of an in-process event; a waiter may notice a change up
-   to that interval later.
-2. Rate-limit buckets survive restarts: DB-backed buckets persist, while the
-   Python buckets are in-memory and reset on restart.
-3. Cleanup cadence: the Python server runs one cleanup loop at startup and
-   then per interval; the PHP target runs cleanup after responses through
-   `kernel.terminate`. Both delete the same rows after the same thresholds.
-4. Framework validation bodies (`422` shapes) differ between FastAPI and
-   Symfony; the conditions that produce `422` and all domain `{"detail": ...}`
-   strings are identical.
+1. Stateless workers: PHP-FPM keeps no state between requests, so whatever
+   Python keeps in memory lives in the database of the port: the long-poll
+   wake-up (difference 2), the rate-limit buckets (difference 3) and the
+   cleanup schedule (difference 4).
+2. Long-poll wake-up: the port polls the database revision about once per
+   second instead of an in-process event, so a waiter may notice a change up
+   to that interval later (`src/Events/RevisionPoller.php:17-18,36-47`).
+3. Rate-limit buckets survive restarts: the port keeps them in the
+   `rate_buckets` table, under a salted hash of the client address, while
+   the Python buckets are in-memory and reset on restart
+   (`config/services.yaml:92-104,128-132`, `src/RateLimit/ClientKeyHasher.php:50-54`).
+4. Cleanup cadence: the Python server runs one cleanup loop at startup and
+   then per interval. The port runs the pass after a response through
+   `kernel.terminate`, at most once per interval across all worker
+   processes, with the time of the last pass in a row of the `rate_buckets`
+   table (`config/services.yaml:112-126`). No cron job is needed, and no pass
+   runs while a migration is pending
+   (`src/Cleanup/CleanupTerminateListener.php:15-27`).
+5. Migrations do not run at startup. The route `POST P/setup/migrate`
+   runs the pending migrations (`src/Controller/SetupController.php:38-57`),
+   and while one is pending every API request answers `503`
+   `{"detail": "schema_outdated"}` with `Cache-Control: no-store`; the web
+   shell and the setup endpoint stay available
+   (`src/Http/SchemaGateListener.php:15-21,49-58`,
+   `src/Http/ApiErrorListener.php:69-72`).
+6. Two routes exist only in the port: `POST P/setup/migrate`
+   (difference 5) and `GET P/docs.json`, which serves
+   `docs/02-openapi.yaml` as JSON in the development environment only
+   (`config/routes/dev/docs.yaml:1-7`).
+7. `GET /images/{name}`: the `ETag` is the MD5 of the image bytes, where
+   Starlette uses the MD5 of the file's modification time and size
+   (`src/Photo/ImageResponse.php:18-20,40`).
+8. An integer beyond 64 bits answers `422` with the detail
+   `<loc>: Unable to parse input string as an integer, exceeded maximum size`
+   (`src/Http/RequestParams.php:32-37,91-104`,
+   `tests/Api/LaxJsonTest.php:256-273`). Python accepts such an integer in a
+   query (`GET /events` with a 23-digit `since` answers `200`) and fails
+   with `500` for one in a path or a body.
+9. A body with `NaN` or `Infinity`, or with bytes that are not UTF-8,
+   answers `422` `{"detail": "body: JSON decode error"}`
+   (`src/Http/JsonSyntaxListener.php:38-42`). Python answers `500` plain text
+   `Internal Server Error` for `NaN`, `Infinity` and an escaped lone
+   surrogate, and `400` `{"detail": "There was an error parsing the body"}`
+   for bytes that are not UTF-8.
+10. A `422` body is one string, `{"detail": "<loc>: <msg>"}`, for the first
+    error only (`tests/Api/ErrorFormatTest.php:565-579`); Python sends the
+    FastAPI array with every error.
+11. An unhandled exception answers `500` with the JSON body
+    `{"detail": "Internal Server Error"}`
+    (`src/Http/ApiErrorListener.php:96-101`); Python answers the plain text
+    `Internal Server Error`.
+12. In the development environment every response carries
+    `X-Robots-Tag: noindex`, which Symfony adds when the kernel runs with
+    debug on
+    (`vendor/symfony/http-kernel/EventListener/DisallowRobotsIndexingListener.php:27-32`).
 
 ## Error catalogue
 
@@ -1110,7 +1224,7 @@ with file and line (`app/` = the Python reference implementation).
 | 400 | `cannot move an item after itself` | `after` equals the item's own id | `app/main.py:677-679` |
 | 400 | `only done=true is supported` | `DELETE /items` with `done=false` | `app/main.py:703-705` |
 | 400 | `name must be 1-60 characters` | list name empty or over 60 chars | `app/main.py:198-204` |
-| 400 | `label must be 1-200 characters` | photo label empty or over 200 chars | `app/main.py:600-602` |
+| 400 | `label must be 1-200 characters` | photo label empty or over 200 chars | `app/main.py:601-605` |
 | 400 | `size must be full or thumb` | `GET /images/{name}` with another `size` | `app/main.py:628-630` |
 | 400 | `text too long (max 200 characters)` | text (links removed) over 200 chars, or raw text over 4000 | `app/main.py:170-175` |
 | 400 | `note too long (max 1000 characters)` | note over 1000 chars after CRLF folding and trim | `app/main.py:178-185` |
@@ -1132,13 +1246,13 @@ with file and line (`app/` = the Python reference implementation).
 | 409 | `transfer_expired` | undo more than one hour after the transfer | `app/store.py:932-934` |
 | 413 | `image too large` | upload over 5 MiB (`POST /photos`) or over 200 KiB (`PUT /photos/{id}/thumb`), declared or streamed | `app/main.py:238-246` |
 | 415 | `JPEG expected` | image body does not start with `FF D8 FF` | `app/main.py:248-250` |
-| 422 | framework validation body | missing, extra or wrong-typed body/query fields | framework (FastAPI request models, `app/main.py:83-150`) |
+| 422 | framework validation body | missing or wrong-typed path, query or body fields; extra fields are ignored | framework (FastAPI request models, `app/main.py:83-148`); the port answers one string (difference 10) |
 | 422 | `bundle_size` | bundle with fewer than 2 or more than 20 distinct codes | `app/main.py:387-389` |
 | 429 | `rate_limited` | any rate bucket denies (with `Retry-After` header) | `app/main.py:207-212,283-285,297-299,366-368,391-393,396-398,436-438,545-547` |
 | 500 | `could not create list` | 3 code hash collisions on list creation | `app/main.py:377-380` |
 | 500 | `could not create bundle` | 3 token hash collisions on bundle creation | `app/main.py:405-409` |
-| 500 | `Internal Server Error` | any unhandled exception | framework default |
-| 503 | HTML page | web build missing | `app/webclient.py:27-31` |
+| 500 | `Internal Server Error` | any unhandled exception | framework default: plain text in Python, the JSON body `{"detail": "Internal Server Error"}` in the port (difference 11) |
+| 503 | HTML page | web build missing | `app/webclient.py:28-32` |
 | 503 | `schema_outdated` | PHP target only: migrations pending on a fresh deploy | portability decision, no Python origin |
 
 ## Source and test index

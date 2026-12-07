@@ -175,6 +175,13 @@ The excludes keep the server's photos and cache out of the mirror, so
    | 404 | `{"detail": "Not Found"}` | `WOCHENEINKAUF_SETUP_TOKEN` is empty, or the path is wrong. |
    | 500 | `{"detail": "migration failed"}` | a migration failed. The reason is in the error log, usually a missing privilege of the database user. |
 
+   The endpoint needs only the token in the JSON body. It runs the migrations
+   inside the request, so the server needs neither a console nor cron
+   (`src/Setup/MigrationService.php:15-18`), and it is not rate limited: its
+   only guards are the token and the switch-off through an empty token
+   (`src/Controller/SetupController.php:19-27,41-47`). Its answers carry
+   `Cache-Control: no-store` (`src/Http/NoStoreListener.php:22-26`).
+
 4. Open `https://YOUR_DOMAIN/healthz` again: `200 {"ok": true}`.
 5. Open `https://YOUR_DOMAIN/` in a browser. The first request builds the
    compiled container in `var/cache/prod` and takes a few seconds. Then the
@@ -219,16 +226,22 @@ The lines are JSON. An entry of level `error` or higher is written together
 with the last 50 records of the same request. Responses `404` and `405` are
 not logged.
 
-Before the migrations ran, each PHP worker writes one `cleanup failed` error
-on its first response, because the cleanup finds no tables. The entry stops
-after `setup/migrate`.
+A failed cleanup pass writes one `cleanup failed` entry with the exception. The
+failed pass counts as a run, so the next pass follows at the next interval and
+not with the next response (`src/Cleanup/CleanupService.php:32-47`). A database
+with a pending migration gets no pass and therefore no such entry
+(`src/Cleanup/CleanupTerminateListener.php:24-26`, `tests/Api/CleanupCadenceTest.php:301-319`).
 
 ## 9. Cleanup, long polling and rate limits
 
-- No cron job is needed. The cleanup (expired transfers, empty and idle lists)
-  runs after a response, at most once per `WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES`
-  per PHP process. The cleanup also runs when the site has few visitors, as
-  long as somebody opens it.
+- No cron job is needed. The cleanup (expired share bundles, old undo receipts,
+  empty and idle lists, orphaned photos) runs after a response, in a
+  `kernel.terminate` listener. At most one pass runs per
+  `WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES` for the whole installation: the time
+  of the last pass is stored in the database, so all PHP workers share one
+  schedule (`src/Cleanup/CleanupSchedule.php:9-19`,
+  `src/Cleanup/CleanupTerminateListener.php:15-27`). The cleanup also runs when
+  the site has few visitors, as long as somebody opens it.
 - Each open long poll (`GET /events` for an open list) occupies one PHP
   worker for up to `WOCHENEINKAUF_LONG_POLL_SECONDS`. Keep the value low on
   small packages (see section 2) and match `max_execution_time`.
