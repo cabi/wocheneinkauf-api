@@ -211,11 +211,13 @@ final class BuildRelease
 
         $env->validate($staging);
         ReleaseTree::copyApplication($projectDir, $staging);
-        FileTools::writeFile($staging.'/.env.local.php', $env->toPhp());
-        $release = ReleaseTree::writeReleaseFile($staging.'/RELEASE', $projectDir, $env->path);
+        ReleaseTree::appendHttpsRedirect($staging.'/public', $env->variables['DEFAULT_URI'] ?? '');
+        FileTools::writeFile($staging.'/.env.local.php', $env->toPhp(), 0600);
+        $release = ReleaseTree::writeReleaseFile($staging.'/RELEASE', $projectDir, $env->path, $staging);
         foreach (['var/cache', 'var/log', 'var/images'] as $dir) {
             FileTools::mkdir($staging.'/'.$dir);
         }
+        ReleaseTree::denyDirectAccess($staging);
 
         $scan = ReleaseTree::scan($staging);
         if ($scan['forbidden'] !== []) {
@@ -338,8 +340,8 @@ final readonly class EnvFile
         if (($env['APP_DEBUG'] ?? '') !== '0') {
             $problems[] = 'APP_DEBUG must be 0.';
         }
-        if (trim($env['APP_SECRET'] ?? '') === '') {
-            $problems[] = 'APP_SECRET is empty. Generate a random string of at least 32 characters.';
+        if (\strlen(trim($env['APP_SECRET'] ?? '')) < 32) {
+            $problems[] = "APP_SECRET is empty or shorter than 32 characters. Generate it with: php -r 'echo bin2hex(random_bytes(16));'";
         }
         $database = self::checkDatabaseUrl($env['DATABASE_URL'] ?? '');
         if ($database !== null) {
@@ -348,6 +350,10 @@ final readonly class EnvFile
         $defaultUri = self::checkHttpUrl($env['DEFAULT_URI'] ?? '', 'DEFAULT_URI');
         if ($defaultUri !== null) {
             $problems[] = $defaultUri;
+        }
+        $token = trim($env['WOCHENEINKAUF_SETUP_TOKEN'] ?? '');
+        if ($token !== '' && \strlen($token) < 32) {
+            $problems[] = "WOCHENEINKAUF_SETUP_TOKEN has fewer than 32 characters. Generate it with: php -r 'echo bin2hex(random_bytes(16));'";
         }
 
         return [...$problems, ...self::findMissingKeys($env), ...self::findPlaceholders($env)];
@@ -465,6 +471,19 @@ final class ReleaseTree
         '--classmap-authoritative', '--no-scripts', '--no-interaction', '--no-progress',
     ];
 
+    private const HTTPS_REDIRECT_MARKER = '# Added by tools/build-release.php because DEFAULT_URI is https: redirect plain HTTP.';
+
+    private const HTTPS_REDIRECT = self::HTTPS_REDIRECT_MARKER."\n"
+        ."# Behind a TLS-terminating proxy the proxy must send X-Forwarded-Proto, otherwise this loops.\n"
+        ."RewriteCond %{HTTPS} !on\n"
+        ."RewriteCond %{HTTP:X-Forwarded-Proto} !https\n"
+        .'RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=308,L,NE]';
+
+    private const DENY_ALL = "# Written by tools/build-release.php: the document root must not be this directory.\n"
+        ."# When it is, Apache answers 403 instead of delivering a file.\n"
+        ."Require all denied\n"
+        ."Options -Indexes\n";
+
     /**
      * Installs the production vendor/ directory in a temporary copy of
      * composer.json, composer.lock and src/, so the development vendor/ stays
@@ -503,19 +522,89 @@ final class ReleaseTree
     }
 
     /** Writes the RELEASE file and returns its text. */
-    public static function writeReleaseFile(string $file, string $projectDir, string $envFile): string
+    public static function writeReleaseFile(string $file, string $projectDir, string $envFile, string $releaseDir): string
     {
         $status = FileTools::git('status --porcelain', $projectDir);
         $text = sprintf(
-            "Wocheneinkauf server release\nbuilt: %s\ncommit: %s\ntree: %s\nenv: %s\n",
+            "Wocheneinkauf server release\nbuilt: %s\ncommit: %s\ntree: %s\nenv: %s\nweb: %s\n",
             date('c'),
             FileTools::git('rev-parse --short HEAD', $projectDir) ?? 'unknown',
             $status === null ? 'unknown' : ($status === '' ? 'clean' : 'dirty (uncommitted changes)'),
             $envFile,
+            self::webHash($releaseDir.'/app/web'),
         );
         FileTools::writeFile($file, $text);
 
         return $text;
+    }
+
+    /**
+     * SHA-256 over the relative paths and the contents of all files under
+     * app/web. app/web is not tracked by git, so an untracked or stale web
+     * client build shows in the RELEASE file only through this value.
+     */
+    private static function webHash(string $webDir): string
+    {
+        $files = [];
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($webDir, FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $file) {
+            if ($file instanceof SplFileInfo && $file->isFile()) {
+                $files[] = [substr($file->getPathname(), strlen($webDir) + 1), $file->getPathname()];
+            }
+        }
+        sort($files);
+
+        $context = hash_init('sha256');
+        foreach ($files as [$relative, $path]) {
+            hash_update($context, $relative."\n");
+            hash_update_file($context, $path);
+        }
+
+        return hash_final($context);
+    }
+
+    /**
+     * Redirects every plain HTTP request to HTTPS when DEFAULT_URI is https.
+     * Behind a TLS-terminating proxy Apache sees HTTP only, so a request with
+     * X-Forwarded-Proto: https must pass, or the redirect would loop.
+     */
+    public static function appendHttpsRedirect(string $publicDir, string $defaultUri): void
+    {
+        if ('https' !== parse_url($defaultUri, PHP_URL_SCHEME)) {
+            return;
+        }
+
+        $file = $publicDir.'/.htaccess';
+        $htaccess = file_get_contents($file);
+        if ($htaccess === false) {
+            throw new BuildException("Cannot read $file.");
+        }
+        if (str_contains($htaccess, self::HTTPS_REDIRECT_MARKER)) {
+            return;
+        }
+        $engine = '    RewriteEngine On';
+        $position = strpos($htaccess, $engine);
+        if ($position === false) {
+            throw new BuildException("Cannot find 'RewriteEngine On' in $file, so the HTTPS redirect cannot be added.");
+        }
+        $block = "\n\n".preg_replace('/^/m', '    ', self::HTTPS_REDIRECT);
+        $position += \strlen($engine);
+        FileTools::writeFile($file, substr($htaccess, 0, $position).$block.substr($htaccess, $position));
+    }
+
+    /**
+     * Fails closed when the document root points at the release root, at var/
+     * or at var/images/ by mistake: Apache then answers 403 instead of
+     * delivering a file. public/ grants access again with its own .htaccess. An
+     * images directory outside the release lies outside the document root by
+     * the build's check and needs no file. `Options -Indexes` turns the directory
+     * listing off in the three directories as well.
+     */
+    public static function denyDirectAccess(string $releaseDir): void
+    {
+        foreach (['', '/var', '/var/images'] as $dir) {
+            FileTools::writeFile($releaseDir.$dir.'/.htaccess', self::DENY_ALL);
+        }
     }
 
     /**
@@ -568,10 +657,14 @@ final class ReleaseTree
 /** Files, directories and external commands of the build. */
 final class FileTools
 {
-    public static function writeFile(string $file, string $text): void
+    /** Writes the file and sets its mode: .env.local.php is readable by its owner only. */
+    public static function writeFile(string $file, string $text, int $mode = 0644): void
     {
         if (false === file_put_contents($file, $text)) {
             throw new BuildException("Cannot write $file.");
+        }
+        if (!chmod($file, $mode)) {
+            throw new BuildException("Cannot set the mode of $file.");
         }
     }
 

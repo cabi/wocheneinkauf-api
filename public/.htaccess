@@ -5,6 +5,10 @@
 # to each configured DirectoryIndex file (e.g. index.php, index.html, index.pl).
 DirectoryIndex index.php
 
+# The release root denies every request (.htaccess written by tools/build-release.php);
+# this directory is the document root and grants access again.
+Require all granted
+
 # By default, Apache does not evaluate symbolic links if you did not enable this
 # feature in your server configuration. Uncomment the following line if you
 # install assets as symlinks or if you experience problems related to symlinks
@@ -15,6 +19,11 @@ DirectoryIndex index.php
 # to the front controller "/index.php" but be rewritten to "/index.php/index".
 <IfModule mod_negotiation.c>
     Options -MultiViews
+</IfModule>
+
+# No directory listing: a real directory without an index file (for example an asset folder of the web client) must not be listed.
+<IfModule mod_autoindex.c>
+    Options -Indexes
 </IfModule>
 
 <IfModule mod_rewrite.c>
@@ -38,19 +47,10 @@ DirectoryIndex index.php
     RewriteCond %{HTTP:Authorization} .+
     RewriteRule ^ - [E=HTTP_AUTHORIZATION:%0]
 
-    # Redirect to URI without front controller to prevent duplicate content
-    # (with and without `/index.php`). Only do this redirect on the initial
-    # rewrite by Apache and not on subsequent cycles. Otherwise we would get an
-    # endless redirect loop (request -> rewrite to front controller ->
-    # redirect -> request -> ...).
-    # So in case you get a "too many redirects" error or you always get redirected
-    # to the start page because your Apache does not expose the REDIRECT_STATUS
-    # environment variable, you have 2 choices:
-    # - disable this feature by commenting the following 2 lines or
-    # - use Apache >= 2.3.9 and replace all L flags by END flags and remove the
-    #   following RewriteCond (best solution)
-    RewriteCond %{ENV:REDIRECT_STATUS} =""
-    RewriteRule ^index\.php(?:/(.*)|$) %{ENV:BASE}/$1 [R=308,L]
+    # No redirect from /index.php/x to /x: Apache built the absolute target of that
+    # redirect with its own scheme, so behind a TLS-terminating proxy
+    # https://host/index.php/x answered 308 with a Location of http://host/x.
+    # The request now reaches the front controller and gets the API's 404.
 
     # If the requested filename exists, simply serve it.
     # We only want to let Apache serve files and not directories.

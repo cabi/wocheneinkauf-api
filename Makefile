@@ -98,8 +98,8 @@ release-stage: release ## Serve var/release with Apache and php-fpm in the stagi
 	}; \
 	echo "Checking $(STAGE_URL):" && \
 	expect 503 "curl $(STAGE_URL)/healthz" $(STAGE_URL)/healthz && \
-	expect 200 "curl -X POST -H 'Content-Type: application/json' -d '{\"token\": \"<WOCHENEINKAUF_SETUP_TOKEN>\"}' $(STAGE_URL)/setup/migrate" \
-		-X POST -H 'Content-Type: application/json' -d "{\"token\": \"$$token\"}" $(STAGE_URL)/setup/migrate && \
+	printf '{"token":"%s"}' "$$token" | expect 200 "printf '{\"token\": \"<WOCHENEINKAUF_SETUP_TOKEN>\"}' | curl -X POST -H 'Content-Type: application/json' -d @- $(STAGE_URL)/setup/migrate" \
+		-X POST -H 'Content-Type: application/json' -d @- $(STAGE_URL)/setup/migrate && \
 	expect 200 "curl $(STAGE_URL)/healthz   (after the setup)" $(STAGE_URL)/healthz
 	@$(DDEV) exec -p $(STAGE_PROJECT) 'v=$$(php -r "echo PHP_MAJOR_VERSION, \".\", PHP_MINOR_VERSION;"); \
 	apache2 -v | sed -n "s/^Server version: //p"; \

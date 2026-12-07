@@ -9,6 +9,7 @@
         "php": ">=8.4",
         "ext-ctype": "*",
         "ext-iconv": "*",
+        "doctrine/dbal": "^4.6",
         "doctrine/doctrine-migrations-bundle": "^4.0",
         "symfony/apache-pack": "^1.0",
         "symfony/clock": "8.2.*",
