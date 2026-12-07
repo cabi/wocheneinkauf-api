@@ -42,9 +42,15 @@ FTP client and run the database migrations through an HTTP endpoint.
   enough). Photos are sent as raw JPEG bodies of at most 5 MB
   (`App\Config\Settings::MAX_IMAGE_BYTES`) with their own size check, not as
   form uploads, so `upload_max_filesize` does not matter. A smaller
-  `post_max_size` does not reject the photo, but PHP logs a warning ("POST
-  Content-Length of ... bytes exceeds the limit of ...") for every photo, and
-  with `display_errors` on it puts the warning in front of the JSON response.
+  `post_max_size` makes PHP drop every larger body before the application
+  reads it. The photo routes see the declared `Content-Length` and answer
+  `413` `{"detail": "image too large"}` (`src/Http/PhpBodyLimit.php`). PHP
+  logs a warning ("POST Content-Length of ... bytes exceeds the limit of
+  ...") for every such photo before the application runs. Keep
+  `display_errors` off (the ddev images have it on): with it on, PHP prints
+  that warning before the application's status line, and the answer becomes
+  a `200` with the warning in front of the JSON body (measured in the
+  staging project).
 - A writable `var/` directory in the release: `var/cache` for the compiled
   container, `var/images` for the uploaded photos, `var/log` for logs.
 - The installation directory is reachable over HTTPS.

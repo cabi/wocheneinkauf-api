@@ -593,7 +593,10 @@ value is a leading path segment (`/prefix`), never with a trailing slash
   Over the size limit (declared `Content-Length` or streamed total) →
   `413` `{"detail": "image too large"}`; the body must start with the JPEG
   SOI signature `FF D8 FF`, else `415` `{"detail": "JPEG expected"}`
-  (`app/main.py:234-251`). The server takes the image **as it comes**: it
+  (`app/main.py:234-251`). PHP only: PHP drops a body over `post_max_size`
+  before the application reads it, so the port refuses it by its declared
+  `Content-Length` with the same `413` (`src/Http/PhpBodyLimit.php`).
+  The server takes the image **as it comes**: it
   checks only the size and the JPEG signature, it strips no metadata and
   creates **no thumbnail** (the docstring is explicit; `app/main.py:529-537`).
   Empty `text` is allowed unless `persist=true`, which requires a caption:
@@ -1102,10 +1105,13 @@ MariaDB 10.11, served behind Apache with PHP-FPM. Mapping decisions:
   `GET /events` polls the list revision in the database about once per
   second until the deadline.
 - Rate limits use the port's own continuous token bucket, the algorithm of
-  `app/ratelimit.py:21-52`, in `src/RateLimit/ContinuousBucketLimiter.php:33-66`.
+  `app/ratelimit.py:21-52`, in `src/RateLimit/ContinuousBucketLimiter.php:38-80`.
   The bucket state lives in a Symfony cache pool over the `rate_buckets` table,
   under a key that is the salted hash of the client address
   (`config/services.yaml:92-104`, `src/RateLimit/ClientKeyHasher.php:50-54`).
+  PHP-FPM workers run in parallel, so hit() takes its bucket under a MariaDB
+  named lock (`src/RateLimit/BucketLock.php`); Python needs none, because
+  its server is one single-threaded process.
 - Pest replaces pytest; the test names listed in this spec are the acceptance
   map for the port. The Python CLI is out of scope for the port.
 

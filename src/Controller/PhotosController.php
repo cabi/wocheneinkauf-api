@@ -10,6 +10,7 @@ use App\Exception\LabelRequired;
 use App\Http\ApiResponse;
 use App\Http\Body\LabelBody;
 use App\Http\ListRequests;
+use App\Http\PhpBodyLimit;
 use App\Photo\PhotoStorage;
 use App\RateLimit\RateLimitService;
 use App\Security\RequiresWritableList;
@@ -133,10 +134,16 @@ final readonly class PhotosController
 
     /**
      * The raw JPEG body of a request (app/main.py read_jpeg). A declared length
-     * over the limit is refused before the body is read.
+     * over the limit is refused before the body is read, and so is a body over
+     * PHP's `post_max_size`: PHP discards such a body before the application
+     * reads it, where Python's read_jpeg measures it (app/main.py:234-251).
      */
     private function readJpeg(Request $request, int $limit): string
     {
+        if (PhpBodyLimit::exceeds($request)) {
+            throw ApiException::imageTooLarge();
+        }
+
         $declared = $request->headers->get('Content-Length');
         if ($declared !== null && ctype_digit($declared) && (int) $declared > $limit) {
             throw ApiException::imageTooLarge();
