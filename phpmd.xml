@@ -17,6 +17,9 @@
         <!-- Fires on variables that only exist in an included scope or that are
              unpacked via compact()/extract(); PHPStan already catches the real bugs. -->
         <exclude name="UndefinedVariable"/>
+        <!-- Global classes (\ReflectionMethod, \DateTimeImmutable) need no import and
+             PHPStan resolves every symbol; the rule only adds noise. -->
+        <exclude name="MissingImport"/>
     </rule>
     <rule ref="rulesets/codesize.xml"/>
     <rule ref="rulesets/design.xml"/>
