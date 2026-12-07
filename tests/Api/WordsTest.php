@@ -57,6 +57,10 @@ describe('test_api.py', function (): void {
 
         expect($response->json['hash'] ?? null)->toBe($info->json['words_hash'] ?? null);
 
+        Assert::assertArrayHasKey('hash', $response->json);
+        Assert::assertArrayHasKey('words_hash', $info->json);
+        expect($response->json['hash'])->toBe($info->json['words_hash']);
+
         $words = WordsTestHelpers::map($response);
         expect($words['Tomaten'] ?? null)->toBe('🍅')
             ->and($words['Passierte Tomaten'] ?? null)->toBe('🍅')

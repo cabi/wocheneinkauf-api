@@ -19,15 +19,10 @@ when@test:
     monolog:
         handlers:
             main:
-                type: fingers_crossed
-                action_level: error
-                handler: nested
-                excluded_http_codes: [404, 405]
-                channels: ["!event"]
-            nested:
-                type: stream
-                path: "%kernel.logs_dir%/%kernel.environment%.log"
+                # keeps the records in memory: tests assert on them (monolog.handler.main is a TestHandler)
+                type: test
                 level: debug
+                channels: ["!event"]
 
 when@prod:
     monolog:

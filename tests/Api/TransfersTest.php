@@ -254,17 +254,20 @@ describe('test_transfers.py', function (): void {
         transfersPutThumb($source, transfersPhoto($item)['id']);
         $item = transfersNth(transfersItems($source), 0);
 
-        // The source thumbnail is a dangling symlink, so the thumbnail copy
-        // fails after the full image was copied.
+        // A directory sits where the thumbnail copy must write, so the thumbnail
+        // copy fails after the full image was copied (PHP copy() would follow a
+        // dangling symlink and create its target instead of failing).
         $thumbs = transfersGlob(transfersImagesDir().'/*/*.thumb.jpg');
         ApiTestCase::assertCount(1, $thumbs);
         $thumb = transfersString($thumbs[0] ?? null);
         $filesystem = new Filesystem();
         $filesystem->remove($thumb);
-        $filesystem->symlink($thumb.'.missing', $thumb);
+        $filesystem->mkdir($thumb);
 
         $failure = transfersFailure($source, $target, $item, transfersPayload($item));
-        // The OSError of the Python test escapes as a server error.
+        // The OSError of the Python test escapes as a server error: neither a PHP
+        // error nor a client error satisfies this test.
+        expect($failure)->not->toBeInstanceOf(\Error::class);
         if ($failure instanceof HttpExceptionInterface) {
             expect($failure->getStatusCode())->toBeGreaterThanOrEqual(500);
         }

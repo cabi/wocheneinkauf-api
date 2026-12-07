@@ -26,7 +26,7 @@ use Symfony\Component\Clock\DatePoint;
  * - bundle: the X-Wocheneinkauf-Bundle header names a stored bundle. Bundle
  *   reads never touch last_access_at.
  *
- * Ports: test_bundle_does_not_touch_last_access (test_bundles.py:149) and the
+ * Ports: test_bundle_does_not_touch_last_access (test_bundles.py:151) and the
  * first half of test_both_codes_required_and_same_list_rejected
  * (test_transfers.py:101).
  *
@@ -274,7 +274,6 @@ describe('bundle', function (): void {
         $bundle = ApiTestCase::request('GET', '/bundle', ['headers' => ApiTestCase::bundle($token)]);
         ApiTestCase::assertStatusCode($bundle, 200);
 
-        $lastAccess = ApiTestCase::secondConnection()->fetchFirstColumn('SELECT DISTINCT last_access_at FROM lists');
         expect(AuthConformanceTestHelpers::lastAccessTimes())->toBe([1]);
     });
 
@@ -287,7 +286,6 @@ describe('bundle', function (): void {
         ApiTestCase::assertStatusCode($refused, 404);
         ApiTestCase::assertDetail($refused, 'list_not_found');
 
-        $lastAccess = ApiTestCase::secondConnection()->fetchFirstColumn('SELECT DISTINCT last_access_at FROM lists');
         expect(AuthConformanceTestHelpers::lastAccessTimes())->toBe([1]);
     });
 
@@ -385,12 +383,14 @@ describe('order of checks', function (): void {
     it('order — the bundle size check runs before the bundles bucket is consumed', function (): void {
         ApiTestCase::withEnv(['WOCHENEINKAUF_RATE_BUNDLES_PER_HOUR' => '1']);
         $a = ApiTestCase::createList('A');
+        $b = ApiTestCase::createList('B');
 
         $small = ApiTestCase::request('POST', '/bundles', ['json' => ['codes' => [$a]]]);
         ApiTestCase::assertStatusCode($small, 422);
         ApiTestCase::assertDetail($small, 'bundle_size');
 
-        ApiTestCase::assertStatusCode(ApiTestCase::request('POST', '/bundles', ['json' => ['codes' => [$a, $a]]]), 201);
+        // the Python handler drops duplicates before the size check: two distinct codes
+        ApiTestCase::assertStatusCode(ApiTestCase::request('POST', '/bundles', ['json' => ['codes' => [$a, $b]]]), 201);
     });
 
     it('order — the photos bucket is hit before the caption is checked', function (): void {

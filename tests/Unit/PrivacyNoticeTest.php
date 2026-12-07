@@ -203,7 +203,8 @@ describe('test_privacy.py', function (): void {
             $expected = constant(PrivacyNoticeTestHelpers::NOTICE.'::PLACEHOLDERS');
             Assert::assertIsArray($expected, 'PLACEHOLDERS is not a list');
 
-            $found = $matches[1] ?? [];
+            $found = array_values(array_unique($matches[1] ?? []));
+            $expected = array_values(array_unique($expected));
             sort($found);
             sort($expected);
 

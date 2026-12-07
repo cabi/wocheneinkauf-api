@@ -79,6 +79,28 @@ function pythonJsonCases(): array
     ];
 }
 
+/**
+ * Reverses the key order of every associative array at every depth (lists keep
+ * their order), so a canonical encoder has to sort its way out.
+ *
+ * @param array<mixed> $value
+ *
+ * @return array<mixed>
+ */
+function pythonJsonReverseKeys(array $value): array
+{
+    if (array_is_list($value)) {
+        return $value;
+    }
+
+    $reversed = [];
+    foreach (array_reverse($value, true) as $key => $item) {
+        $reversed[$key] = is_array($item) ? pythonJsonReverseKeys($item) : $item;
+    }
+
+    return $reversed;
+}
+
 it('decision 12 — encode() sorts keys and escapes like Python json.dumps', function (): void {
     $snapshot = [
         'id' => 7,
@@ -103,6 +125,13 @@ it('app/store.py:794-812 — the request string does not depend on the key order
     $again = $pythonJson->encode([['emoji' => null, 'text' => 'Milch', 'id' => 7], ['Milch', null], true]);
 
     expect($again)->toBe($first);
+});
+
+it('app/store.py:794-812 — the key order of the nested objects does not matter either', function (): void {
+    [$sorted, $expected] = pythonJsonCases()[0];
+
+    // The same value with every object's keys in reverse order, down to the photo.
+    expect((new PythonJson())->encode(pythonJsonReverseKeys($sorted)))->toBe($expected);
 });
 
 it('app/store.py:901-903 — receipt strings decode back to the stored value', function (array $value, string $expected): void {

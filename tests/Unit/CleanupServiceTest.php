@@ -3,12 +3,15 @@
 declare(strict_types=1);
 
 use App\Cleanup\CleanupTerminateListener;
+use App\Cleanup\CleanupService;
 use App\Photo\PhotoStorage;
 use App\Store\Store;
 use App\Tests\ApiTestCase;
 use PHPMD\Attribute\SuppressWarnings;
 use PHPMD\Rule\Design\TooManyPublicMethods;
 use PHPUnit\Framework\Assert;
+use Monolog\Handler\TestHandler;
+use Monolog\Level;
 
 /*
  * Ports of the cleanup rows of tests/test_store.py and of the loop test of
@@ -104,6 +107,32 @@ final class CleanupServiceTestHelpers
         }
 
         return $storage;
+    }
+
+    /** The AppCleanupCleanupService service of the test container. */
+    /** Monolog's main handler of the test container: a TestHandler in the test environment. */
+    public static function logHandler(): TestHandler
+    {
+        $handler = self::service('monolog.handler.main');
+        if (!$handler instanceof TestHandler) {
+            Assert::fail(sprintf('monolog.handler.main is %s, expected %s (config/packages/monolog.yaml, when@test).', get_debug_type($handler), TestHandler::class));
+        }
+
+        return $handler;
+    }
+
+    public static function cleanupService(): CleanupService
+    {
+        if (!class_exists(CleanupService::class)) {
+            Assert::fail('The class '.CleanupService::class.' does not exist yet');
+        }
+
+        $service = self::service(CleanupService::class);
+        if (!$service instanceof CleanupService) {
+            Assert::fail('Expected the service '.CleanupService::class.' in the test container');
+        }
+
+        return $service;
     }
 
     /** `new_list()` of test_store.py: a list created at `now`, by id. */
@@ -395,5 +424,22 @@ describe('test_cleanup.py', function (): void {
             // due again once the interval passed
             ->and(CleanupTerminateListener::isDue($now, $now + $interval, $interval))->toBeTrue()
             ->and(CleanupTerminateListener::isDue($now, $now + 5 * $interval, $interval))->toBeTrue();
+    });
+
+    it('test_loop_runs_at_start_repeats_and_survives_errors — a failing cleanup logs "cleanup failed" and does not throw', function (): void {
+        $service = CleanupServiceTestHelpers::cleanupService();
+        $connection = ApiTestCase::secondConnection();
+
+        // The store cannot delete: the items table is gone (the "disk on fire" of the Python test).
+        $connection->executeStatement('SET FOREIGN_KEY_CHECKS = 0');
+        $connection->executeStatement('DROP TABLE items');
+        try {
+            $service->runOnce(CleanupServiceTestHelpers::NOW);
+        } finally {
+            ApiTestCase::applySchema();
+            $connection->executeStatement('SET FOREIGN_KEY_CHECKS = 1');
+        }
+
+        expect(CleanupServiceTestHelpers::logHandler()->hasRecordThatContains('cleanup failed', Level::Error))->toBeTrue();
     });
 });

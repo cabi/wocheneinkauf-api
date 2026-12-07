@@ -535,7 +535,10 @@ describe('error catalogue', function (): void {
 
     it('error catalogue — bundle_size is 422 outside 2 to 20 lists', function (): void {
         $code = ApiTestCase::createList();
-        foreach ([[$code], array_fill(0, 21, $code)] as $codes) {
+        // duplicates are dropped before the check: the upper bound needs distinct codes
+        $alphabet = '0123456789abcdefghjkmnpqrstvwxyz';
+        $many = array_map(static fn (int $i): string => str_repeat($alphabet[$i], 26), range(0, 20));
+        foreach ([[$code], $many] as $codes) {
             ErrorFormatTestHelpers::assertError(
                 ApiTestCase::request('POST', '/bundles', ['json' => ['codes' => $codes]]),
                 422,

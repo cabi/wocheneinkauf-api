@@ -557,8 +557,11 @@ describe('test_store.py', function (): void {
         $store->addPhoto($lid, '', null, null, PhotosStoreTestHelpers::IMG_B, PhotosStoreTestHelpers::NOW);
         $store->deleteItem($lid, PhotosStoreTestHelpers::itemId($item), PhotosStoreTestHelpers::NOW);
         $rows = PhotosStoreTestHelpers::rows();
-        expect($rows)->toHaveCount(1);
-        $orphanedAt = $rows[0][6];
+        $rows = PhotosStoreTestHelpers::rows();
+        expect($rows)->toHaveCount(2); // IMG_A (orphaned) and IMG_B (still used)
+        $byName = array_column($rows, null, 2);
+        Assert::assertArrayHasKey(PhotosStoreTestHelpers::IMG_A, $byName);
+        $orphanedAt = $byName[PhotosStoreTestHelpers::IMG_A][6];
         Assert::assertIsInt($orphanedAt);
         $rev = $store->revision($lid);
         expect($store->deleteOrphanedPhotos($orphanedAt))->toBe([]);

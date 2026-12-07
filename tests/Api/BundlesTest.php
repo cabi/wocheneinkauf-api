@@ -157,10 +157,15 @@ describe('test_bundles.py', function (): void {
 
         $response = ApiTestCase::request('GET', '/bundle', ['headers' => ApiTestCase::bundle(strtoupper($token))]);
         ApiTestCase::assertStatusCode($response, 200);
-        expect($response->json)->toBe(['lists' => [
+        expect(array_keys($response->json))->toBe(['lists']);
+        Assert::assertIsArray($response->json['lists'] ?? null, 'lists is missing');
+
+        // Python compares dicts: the key order inside a row is irrelevant, the types are not.
+        $rows = array_map(static fn (array $row): array => ['code' => $row['code'] ?? null, 'name' => $row['name'] ?? null], $response->json['lists']);
+        expect($rows)->toBe([
             ['code' => $listCodes[0], 'name' => 'Food'],
             ['code' => $listCodes[1], 'name' => 'Clothes'],
-        ]]);
+        ]);
     });
 
     it('test_bundle_codes_are_normalized_and_deduplicated — a bundle holds each list once, whatever code form was sent', function (): void {

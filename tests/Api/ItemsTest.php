@@ -106,7 +106,13 @@ final class ItemsTestHelpers
     public static function project(array $items, array $keys): array
     {
         return array_map(
-            static fn (array $item): array => array_map(static fn (string $key): mixed => $item[$key], $keys),
+            static function (array $item) use ($keys): array {
+                    return array_map(static function (string $key) use ($item): mixed {
+                        Assert::assertArrayHasKey($key, $item, 'The item has no "'.$key.'" key');
+
+                        return $item[$key];
+                    }, $keys);
+                },
             $items,
         );
     }

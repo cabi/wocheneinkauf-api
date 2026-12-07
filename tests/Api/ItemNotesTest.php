@@ -8,7 +8,7 @@ use PHPUnit\Framework\Assert;
 
 /*
  * Ports of the item note tests of tests/test_notes.py
- * (wocheneinkauf-api-docker), lines 17-66:
+ * (wocheneinkauf-api-docker), lines 17-66 and 85:
  *
  * - test_add_with_note_and_list_shows_it (test_notes.py:17)
  * - test_note_is_plain_text_but_its_link_wins (test_notes.py:29)
@@ -16,6 +16,7 @@ use PHPUnit\Framework\Assert;
  * - test_bulk_gives_every_item_the_note (test_notes.py:49)
  * - test_revived_duplicate_takes_a_sent_note (test_notes.py:55)
  * - test_patch_note (test_notes.py:66)
+ * - test_photo_items_have_notes (test_notes.py:85)
  *
  * The transfer rows of the file (test_notes.py:99, 115, 124) belong to the
  * transfer domain. ItemNotesTestHelpers turns values of a decoded JSON body
@@ -113,6 +114,21 @@ final class ItemNotesTestHelpers
         );
     }
 
+    /**
+     * The id of the photo an item carries.
+     *
+     * @param array<array-key, mixed> $item
+     */
+    public static function photoId(array $item): int
+    {
+        $photo = $item['photo'] ?? null;
+        if (!\is_array($photo)) {
+            Assert::fail('Expected the item to carry a photo, got '.get_debug_type($photo));
+        }
+
+        return self::intVal($photo['id'] ?? null);
+    }
+
 }
 
 describe('test_notes.py', function (): void {
@@ -194,5 +210,23 @@ describe('test_notes.py', function (): void {
         expect(ItemNotesTestHelpers::body($response)['note'])->toBeNull();
         $response = ApiTestCase::request('PATCH', $url, ['json' => ['note' => str_repeat('x', 1001)], 'headers' => ApiTestCase::h($code)]);
         expect($response->status)->toBe(400);
+    });
+
+    it('test_photo_items_have_notes — a photo item carries its note, and re-adding it by photo id after a delete restores the note', function (): void {
+        $code = ApiTestCase::createList();
+        $item = ItemNotesTestHelpers::firstCreated(ApiTestCase::uploadPhoto(
+            ApiTestCase::JPEG,
+            $code,
+            ['text' => 'Hemd', 'note' => 'Größe L', 'persist' => 'true'],
+        ));
+        expect($item['note'])->toBe('Größe L');
+
+        $itemId = ItemNotesTestHelpers::intVal($item['id']);
+        ApiTestCase::request('DELETE', "/items/$itemId", ['headers' => ApiTestCase::h($code)]);
+        // Undo of a removed photo item re-adds it with its note.
+        $again = ItemNotesTestHelpers::firstCreated(ApiTestCase::addItem('Hemd', $code, [
+            'photo_id' => ItemNotesTestHelpers::photoId($item), 'note' => 'Größe L',
+        ]));
+        expect($again['note'])->toBe('Größe L');
     });
 });

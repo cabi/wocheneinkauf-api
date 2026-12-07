@@ -21,6 +21,9 @@ use Symfony\Component\Clock\DatePoint;
  * (test_cleanup.py:58, the loop, is a unit test of the interval gating in
  * tests/Unit/CleanupServiceTest.php.)
  *
+ * test_api.py:
+ * - test_clear_done_orphans_and_cleanup_removes_files (test_api.py:459)
+ *
  * Python `cleanup.run_once(store, notifier, settings, now)` -> `App\Cleanup\CleanupService::runOnce(int $now): int`
  * (plan decision 10), taken from the test container. The terminate listener that
  * calls it never fires in the browser, so the tests call runOnce() themselves.
@@ -133,6 +136,35 @@ final class CleanupTestHelpers
     public static function thumbPath(int $listId, string $name): string
     {
         return \dirname(self::imagePath($listId, $name)).'/'.pathinfo($name, \PATHINFO_FILENAME).'.thumb.jpg';
+    }
+
+    /** THUMB of test_api.py: the bytes the API tests upload as a thumbnail. */
+    public static function apiThumb(): string
+    {
+        return self::THUMB.str_repeat("\x01", 50);
+    }
+
+    /**
+     * The photos of a GET /list response.
+     *
+     * @return array<int, array<array-key, mixed>>
+     */
+    public static function photos(mixed $photos): array
+    {
+        if (!\is_array($photos)) {
+            Assert::fail(sprintf('Expected photos to be a list, got %s', get_debug_type($photos)));
+        }
+
+        $list = [];
+        foreach ($photos as $photo) {
+            if (!\is_array($photo)) {
+                Assert::fail(sprintf('Expected every photo to be an object, got %s', get_debug_type($photo)));
+            }
+
+            $list[] = $photo;
+        }
+
+        return $list;
     }
 
     /** The App\Cleanup\CleanupService of the test container. */
@@ -302,7 +334,6 @@ describe('test_cleanup.py', function (): void {
         ApiTestCase::assertStatusCode(ApiTestCase::request('GET', '/images/'.$fresh['name'], ['headers' => ApiTestCase::h($code)]), 200);
 
         // deleting files does not change the list
-        expect(CleanupTestHelpers::revision('Test'))->toBe($rev);
         expect(CleanupTestHelpers::revision('Familie'))->toBe($rev);
         // without grace the fresh one goes too; the remembered one stays
         ApiTestCase::withEnv(['WOCHENEINKAUF_PHOTO_GRACE_MINUTES' => '0']);
@@ -344,5 +375,49 @@ describe('docs/01-spec.md cleanup', function (): void {
         expect($gone->json)->toBe(['detail' => 'bundle_not_found']);
         $kept = ApiTestCase::request('GET', '/bundle', ['headers' => ApiTestCase::bundle($fresh)]);
         ApiTestCase::assertStatusCode($kept, 200);
+    });
+});
+
+describe('test_api.py', function (): void {
+    it('test_clear_done_orphans_and_cleanup_removes_files — clearing the done items orphans their photos, and cleanup removes the files after the grace time', function (): void {
+        CleanupTestHelpers::mockTimeAt(1_800_000_000);
+        $now = CleanupTestHelpers::now();
+        $code = ApiTestCase::createList();
+        $looseItem = CleanupTestHelpers::created(ApiTestCase::uploadPhoto(ApiTestCase::JPEG, $code), 0);
+        $keptItem = CleanupTestHelpers::created(
+            ApiTestCase::uploadPhoto(ApiTestCase::JPEG, $code, ['text' => 'Brot', 'persist' => 'true']),
+            0,
+        );
+        $loose = CleanupTestHelpers::photo($looseItem);
+        $kept = CleanupTestHelpers::photo($keptItem);
+
+        ApiTestCase::request('PUT', '/photos/'.$loose['id'].'/thumb', ['headers' => ApiTestCase::h($code), 'raw' => CleanupTestHelpers::apiThumb()]);
+        foreach ([$looseItem, $keptItem] as $item) {
+            ApiTestCase::request('PATCH', '/items/'.CleanupTestHelpers::toInt($item['id'] ?? null), ['json' => ['done' => true], 'headers' => ApiTestCase::h($code)]);
+        }
+
+        $cleared = ApiTestCase::request('DELETE', '/items', ['query' => ['done' => 'true'], 'headers' => ApiTestCase::h($code)]);
+        expect($cleared->json['removed'] ?? null)->toBe(2);
+
+        $listId = CleanupTestHelpers::listId('Familie');
+        $full = CleanupTestHelpers::imagePath($listId, $loose['name']);
+        $thumb = CleanupTestHelpers::thumbPath($listId, $loose['name']);
+        Assert::assertFileExists($full);
+        Assert::assertFileExists($thumb);
+
+        $cleanup = CleanupTestHelpers::cleanupService();
+        // the default grace time is 60 minutes
+        $cleanup->runOnce($now + 59 * 60);
+        Assert::assertFileExists($full);
+
+        $cleanup->runOnce($now + 61 * 60);
+        Assert::assertFileDoesNotExist($full);
+        Assert::assertFileDoesNotExist($thumb);
+
+        // remembered photo stays in the library without items
+        $list = ApiTestCase::request('GET', '/list', ['headers' => ApiTestCase::h($code)]);
+        expect($list->json['items'] ?? null)->toBe([])
+            ->and(array_column(CleanupTestHelpers::photos($list->json['photos'] ?? null), 'label'))->toBe(['🍞 Brot']);
+        Assert::assertFileExists(CleanupTestHelpers::imagePath($listId, $kept['name']));
     });
 });

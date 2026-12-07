@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Assert;
+use App\Tests\ApiTestCase;
 
 /*
  * Ports of tests/test_config.py (wocheneinkauf-api-docker):
@@ -291,7 +292,7 @@ describe('test_config.py', function (): void {
     });
 
     it('test_privacy_bad_value — WOCHENEINKAUF_PRIVACY accepts only on and off', function (): void {
-        $env = ['WOCHENEINKAUF_PRIVACY' => 'yes'];
+        $env = SettingsTestHelpers::env(['WOCHENEINKAUF_PRIVACY' => 'yes']);
 
         SettingsTestHelpers::assertThrows(
             static fn (): mixed => SettingsTestHelpers::FACTORY::load($env),
@@ -368,11 +369,15 @@ describe('test_config.py', function (): void {
 });
 
 describe('test_api.py', function (): void {
-    it('test_unknown_placeholder_stops_app — an unknown placeholder in the privacy file fails the settings load', function (): void {
+    it('test_unknown_placeholder_stops_app — an unknown placeholder in the privacy file stops the app at boot', function (): void {
         SettingsTestHelpers::withTempFile('{{NOPE}}', function (string $path): void {
-            $env = SettingsTestHelpers::env(['WOCHENEINKAUF_PRIVACY_FILE' => $path]);
+            ApiTestCase::withEnv(['WOCHENEINKAUF_PRIVACY_FILE' => $path]);
 
-            SettingsTestHelpers::assertThrows(static fn (): mixed => SettingsTestHelpers::FACTORY::load($env), 'NOPE');
+            // Python raises in create_app(); the port must refuse to boot, wherever the check lives.
+            SettingsTestHelpers::assertThrows(
+                static fn (): mixed => ApiTestCase::bootTestKernel(),
+                'NOPE',
+            );
         });
     });
 });

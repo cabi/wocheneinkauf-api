@@ -53,6 +53,7 @@ describe('test_api.py', function (): void {
         Assert::assertIsString($version, 'version is not a string');
         expect($version)->not->toBe('')
             ->and($body['share_url'] ?? null)->toBeNull()
+            ->and($body['api_url'] ?? null)->toBeNull()
             ->and($body['privacy'] ?? null)->toBe(['hash' => InfoTestHelpers::privacyHash()]);
     });
 

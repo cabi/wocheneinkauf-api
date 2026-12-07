@@ -60,17 +60,11 @@ function transfersStoreOf(): Store
  */
 function transfersStoreParts(mixed $state): array
 {
-    if (is_object($state)) {
-        $state = get_object_vars($state);
-    }
-    if (!is_array($state)) {
-        Assert::fail(sprintf('Store::getList() returned %s, expected name, items, photos and revision.', get_debug_type($state)));
-    }
-    if (array_is_list($state)) {
-        $state = ['name' => $state[0] ?? null, 'items' => $state[1] ?? null, 'photos' => $state[2] ?? null, 'revision' => $state[3] ?? null];
+    if (! is_array($state) || ! array_is_list($state) || count($state) !== 4) {
+        Assert::fail(sprintf('Store::getList() returned %s, expected the tuple [name, items, photos, revision].', get_debug_type($state)));
     }
 
-    return ['name' => $state['name'] ?? null, 'items' => $state['items'] ?? null, 'photos' => $state['photos'] ?? null, 'revision' => $state['revision'] ?? null];
+    return ['name' => $state[0], 'items' => $state[1], 'photos' => $state[2], 'revision' => $state[3]];
 }
 
 /**

@@ -113,7 +113,9 @@ abstract class ApiTestCase extends WebTestCase
     }
 
     /**
-     * Performs one request and returns the decoded response.
+     * Performs one request and returns the decoded response. An empty
+     * `json` array is sent as `{}` (an empty object), like the Python tests'
+     * `json={}`; an empty PHP array would otherwise be encoded as `[]`.
      *
      * @param array{
      *     json?: array<string, mixed>,
@@ -136,14 +138,18 @@ abstract class ApiTestCase extends WebTestCase
         $client = self::browser();
         $server = self::serverFromHeaders($headers);
 
-        if ($json !== null) {
+        if ($json !== null && $json !== []) {
             $client->jsonRequest($method, $uri, $json, $server);
+        }
+
+        if ($json === []) {
+            // An empty object, like the Python tests' json={}; jsonRequest() would send [].
+            $client->request($method, $uri, [], [], ['CONTENT_TYPE' => 'application/json'] + $server, '{}');
         }
 
         if ($json === null) {
             $client->request($method, $uri, [], [], $server, $raw);
         }
-
         $response = $client->getResponse();
         $content = $response->getContent();
 
@@ -217,15 +223,21 @@ abstract class ApiTestCase extends WebTestCase
 
     /**
      * @param array<string, scalar|null> $query
+     * @param string|null                $contentType null sends no Content-Type, the Python tests upload bare bytes
      *
      * @return array<string, mixed>
      */
-    public static function uploadPhoto(string $bytes, string $code, array $query = []): array
+    public static function uploadPhoto(string $bytes, string $code, array $query = [], ?string $contentType = 'image/jpeg'): array
     {
+        $headers = self::h($code);
+        if ($contentType !== null) {
+            $headers = ['Content-Type' => $contentType] + $headers;
+        }
+
         $response = self::request('POST', '/photos', [
             'raw' => $bytes,
             'query' => $query,
-            'headers' => array_merge(['Content-Type' => 'image/jpeg'], self::h($code)),
+            'headers' => $headers,
         ]);
         self::assertStatusCode($response, 200);
 
@@ -305,7 +317,8 @@ abstract class ApiTestCase extends WebTestCase
         return DriverManager::getConnection((new DsnParser(['mysql' => 'pdo_mysql']))->parse($dsn));
     }
 
-    private static function applySchema(): void
+/** Applies tests/Support/schema.sql (CREATE TABLE IF NOT EXISTS); public so a test can restore a table it dropped. */
+    public static function applySchema(): void
     {
         $sql = file_get_contents(__DIR__.'/Support/schema.sql');
         if ($sql === false) {

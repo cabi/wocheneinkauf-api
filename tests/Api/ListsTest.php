@@ -193,7 +193,7 @@ describe('test_api.py', function (): void {
         $a = ApiTestCase::createList('A');
         $b = ApiTestCase::createList('B');
         $item = ListsTestHelpers::items(ApiTestCase::addItem('Milch', $a)['created'] ?? null)[0];
-        $photo = ListsTestHelpers::item(ListsTestHelpers::items(ApiTestCase::uploadPhoto(ApiTestCase::JPEG, $a)['created'] ?? null)[0]['photo']);
+        $photo = ListsTestHelpers::item(ListsTestHelpers::items(ApiTestCase::uploadPhoto(ApiTestCase::JPEG, $a, [], null)['created'] ?? null)[0]['photo']);
         $itemId = ListsTestHelpers::intVal($item['id']);
         $photoName = ListsTestHelpers::strVal($photo['name']);
 
