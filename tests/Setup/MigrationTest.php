@@ -87,45 +87,25 @@ final class MigrationTestHelpers
             Assert::fail('The class '.MigrationService::class.' does not exist yet');
         }
 
-        $service = MigrationService::forConnection(self::connection());
-        if (!$service instanceof MigrationService) {
-            Assert::fail('Expected an instance of '.MigrationService::class);
-        }
-
-        return $service;
+        return MigrationService::forConnection(self::connection());
     }
 
     /** Runs the pending migrations on the test database and returns how many run() executed. */
     public static function run(): int
     {
-        $executed = self::service()->run();
-        if (!is_int($executed)) {
-            Assert::fail(sprintf('run() must return the number of executed migrations, got %s.', get_debug_type($executed)));
-        }
-
-        return $executed;
+        return self::service()->run();
     }
 
     /** The number of migrations that are not executed yet on the test database. */
     public static function pending(): int
     {
-        $pending = self::service()->pending();
-        if (!is_int($pending)) {
-            Assert::fail(sprintf('pending() must return the number of pending migrations, got %s.', get_debug_type($pending)));
-        }
-
-        return $pending;
+        return self::service()->pending();
     }
 
     /** Whether the test database has every migration executed. */
     public static function isCurrent(): bool
     {
-        $current = self::service()->isCurrent();
-        if (!is_bool($current)) {
-            Assert::fail(sprintf('isCurrent() must return a bool, got %s.', get_debug_type($current)));
-        }
-
-        return $current;
+        return self::service()->isCurrent();
     }
 
     /** Drops every table of the test database, so that each test starts with an empty schema. */

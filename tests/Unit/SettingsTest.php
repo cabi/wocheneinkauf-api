@@ -166,7 +166,8 @@ describe('test_config.py', function (): void {
     });
 
     it('test_all_values — every setting is read from its environment variable', function (): void {
-        $settings = SettingsTestHelpers::load(SettingsTestHelpers::env([
+        // The Python test loads an environment without operator and contact (test_config.py:32-53).
+        $env = array_diff_key(SettingsTestHelpers::env([
             'WOCHENEINKAUF_IMAGES' => '/srv/img',
             'WOCHENEINKAUF_API_PREFIX' => '/api/',
             'WOCHENEINKAUF_API_URL' => 'https://api.example.org/',
@@ -184,7 +185,8 @@ describe('test_config.py', function (): void {
             'WOCHENEINKAUF_PHOTO_GRACE_MINUTES' => '0',
             'WOCHENEINKAUF_PRIVACY' => 'OFF',
             'WOCHENEINKAUF_PRIVACY_FILE' => '/srv/privacy.md',
-        ]));
+        ]), ['WOCHENEINKAUF_OPERATOR' => '', 'WOCHENEINKAUF_CONTACT' => '']);
+        $settings = SettingsTestHelpers::load($env);
 
         expect(SettingsTestHelpers::get($settings, 'imagesDir'))->toBe('/srv/img')
             ->and(SettingsTestHelpers::get($settings, 'apiPrefix'))->toBe('/api')
@@ -289,6 +291,18 @@ describe('test_config.py', function (): void {
         $settings = SettingsTestHelpers::load(['WOCHENEINKAUF_PRIVACY' => 'off']);
 
         expect(SettingsTestHelpers::get($settings, 'privacy'))->toBeFalse();
+    });
+
+    it('extra: operator and contact are read even with the notice off (app/config.py:88-89)', function (): void {
+        $settings = SettingsTestHelpers::load([
+            'WOCHENEINKAUF_PRIVACY' => 'off',
+            'WOCHENEINKAUF_OPERATOR' => 'Jane Doe',
+            'WOCHENEINKAUF_CONTACT' => 'jane@example.org',
+        ]);
+
+        expect(SettingsTestHelpers::get($settings, 'privacy'))->toBeFalse()
+            ->and(SettingsTestHelpers::get($settings, 'operator'))->toBe('Jane Doe')
+            ->and(SettingsTestHelpers::get($settings, 'contact'))->toBe('jane@example.org');
     });
 
     it('test_privacy_bad_value — WOCHENEINKAUF_PRIVACY accepts only on and off', function (): void {

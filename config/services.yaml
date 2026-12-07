@@ -5,8 +5,11 @@
 # See also https://symfony.com/doc/current/service_container/import.html
 
 # Put parameters here that don't need to change on each machine where the app is deployed
-# https://symfony.com/doc/current/best_practices.html#use-parameters-for-application-configuration
+# https://symfony.com/doc/current/best_practices.html#use_parameters_for_application_configuration
 parameters:
+    # Routing reads container parameters only (plan decision 2); the processor gives the
+    # normalized prefix of Settings::$apiPrefix.
+    wocheneinkauf.api_prefix: '%env(api_prefix:WOCHENEINKAUF_API_PREFIX)%'
 
 services:
     # default configuration for services in *this* file
@@ -21,3 +24,24 @@ services:
 
     # add more service definitions when explicit configuration is needed
     # please note that last definitions always *replace* previous ones
+
+    App\Config\Settings:
+        factory: [App\Config\SettingsFactory, 'fromEnvironment']
+
+    # Resolving this service with the notice off is a wiring error: the privacy
+    # endpoints check Settings::$privacy and call PrivacyNotice::load() themselves.
+    # Tests read it from the container, so it is public.
+    App\Privacy\PrivacyNotice:
+        factory: [App\Privacy\PrivacyNotice, 'load']
+        public: true
+
+    # Tests read the store from the container.
+    App\Store\Store:
+        public: true
+    # Tests read the emoji services from the container.
+    App\Emoji\EmojiResolver:
+        public: true
+    App\Emoji\EmojiWords:
+        public: true
+    App\Setup\MigrationService:
+        factory: [App\Setup\MigrationService, 'forConnection']
