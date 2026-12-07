@@ -71,6 +71,12 @@ services:
         arguments:
             $pool: '@app.rate_limit.bucket_pool'
 
+    # The cleanup pass prunes the expired rows of that pool (see CleanupService).
+    App\Cleanup\CleanupService:
+        arguments:
+            $bucketPool: '@app.rate_limit.bucket_pool'
+        public: true
+
     # The rate limit key of a client is a hash that depends on the secret.
     # The rate limit key of a client is a hash of APP_SECRET and the IP key, so
     # that no IP address is stored in the table.
