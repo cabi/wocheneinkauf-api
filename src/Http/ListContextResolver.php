@@ -68,11 +68,11 @@ final readonly class ListContextResolver
         }
 
         if ($action->getAttributes(RequiresWritableList::class) !== []) {
-            $list = $this->currentList($request, $request->headers->get('X-Wocheneinkauf-List'));
+            $list = $this->currentList($request, $this->header($request, 'X-Wocheneinkauf-List'));
             $this->rates->hitWrites($list->id);
             $request->attributes->set('writable_list', $list);
         } elseif ($action->getAttributes(RequiresList::class) !== []) {
-            $request->attributes->set('current_list', $this->currentList($request, $request->headers->get('X-Wocheneinkauf-List')));
+            $request->attributes->set('current_list', $this->currentList($request, $this->header($request, 'X-Wocheneinkauf-List')));
         }
 
         if ($action->getAttributes(RequiresTargetList::class) !== []) {
@@ -105,7 +105,7 @@ final readonly class ListContextResolver
      */
     private function targetList(Request $request): ListRow
     {
-        $list = $this->findList($request->headers->get('X-Wocheneinkauf-Target-List'));
+        $list = $this->findList($this->header($request, 'X-Wocheneinkauf-Target-List'));
         if ($list === null) {
             $this->rates->hitNotFound($request);
 
@@ -138,7 +138,7 @@ final readonly class ListContextResolver
     private function bundle(Request $request): array
     {
         $lists = [];
-        $token = CodeNormalizer::normalize($request->headers->get('X-Wocheneinkauf-Bundle') ?? '');
+        $token = CodeNormalizer::normalize($this->header($request, 'X-Wocheneinkauf-Bundle') ?? '');
         if ($token !== null) {
             $payload = $this->store->findBundle(BundleCipher::tokenHash($token), $this->clock->now()->getTimestamp());
             $lists = $payload === null ? [] : $this->bundleLists($token, $payload);
@@ -178,5 +178,18 @@ final readonly class ListContextResolver
         }
 
         return $lists;
+    }
+
+    /**
+     * A header sent twice: Starlette's Headers.get() reads the first LINE (app/main.py),
+     * and HeaderBag keeps the first value when values arrive apart. Repeated lines that a
+     * client, a proxy or the SAPI joined with ", " arrive as one value everywhere, and such
+     * a value is not a code: it is rejected here like in the source, never cut apart.
+     */
+    private function header(Request $request, string $name): ?string
+    {
+        $value = $request->headers->all($name)[0] ?? null;
+
+        return $value;
     }
 }

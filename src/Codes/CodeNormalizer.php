@@ -11,9 +11,12 @@ namespace App\Codes;
  */
 final class CodeNormalizer
 {
-    /** Ignored wherever they appear in a typed code: ASCII whitespace (U+001C to U+001F included, as in Python) and hyphens. */
-    private const SPACING = [' ', "\t", "\n", "\r", "\x0B", "\x0C", "\x1C", "\x1D", "\x1E", "\x1F", '-'];
-
+    /**
+     * Ignored wherever they appear in a typed code: the whitespace of Python's str.split()
+     * (ASCII whitespace, U+001C to U+001F included) plus NEL and NBSP as single bytes, which
+     * is how a header arrives (latin-1), and hyphens.
+     */
+    private const SPACING = [' ', "\t", "\n", "\r", "\x0B", "\x0C", "\x1C", "\x1D", "\x1E", "\x1F", "\x85", "\xA0", '-'];
     /** Characters people confuse with digits when typing a code off a screen. */
     private const CONFUSABLES = ['o' => '0', 'i' => '1', 'l' => '1'];
 

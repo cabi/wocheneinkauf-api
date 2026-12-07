@@ -6,6 +6,7 @@ namespace App\Controller;
 
 use App\Config\Settings;
 use App\Exception\ApiException;
+use App\Http\ApiResponse;
 use App\Http\Body\LabelBody;
 use App\Http\ListRequests;
 use App\Photo\PhotoStorage;
@@ -17,7 +18,6 @@ use PHPMD\Attribute\SuppressWarnings;
 use PHPMD\Rule\CleanCode\BooleanArgumentFlag;
 use PHPMD\Rule\Design\CouplingBetweenObjects;
 use Psr\Clock\ClockInterface;
-use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -50,7 +50,7 @@ final readonly class PhotosController
     #[Route('/photos', name: 'photo_add', methods: ['POST'])]
     // `persist` is the query parameter of app/main.py (persist: bool = False), not a flag of this method.
     #[SuppressWarnings(BooleanArgumentFlag::class)]
-    public function addPhoto(ListRow $writable_list, Request $request, bool $persist = false, string $text = '', ?string $author = null, ?string $note = null): JsonResponse
+    public function addPhoto(ListRow $writable_list, Request $request, bool $persist = false, string $text = '', ?string $author = null, ?string $note = null): ApiResponse
     {
         $listId = $writable_list->id;
         $this->rates->hitPhotos($listId);
@@ -83,7 +83,7 @@ final readonly class PhotosController
             throw $e;
         }
 
-        return new JsonResponse(['created' => [$item], 'skipped' => 0, 'revision' => $revision, 'photo_limit_reached' => $limitReached]);
+        return new ApiResponse(['created' => [$item], 'skipped' => 0, 'revision' => $revision, 'photo_limit_reached' => $limitReached]);
     }
 
     /**
@@ -93,7 +93,7 @@ final readonly class PhotosController
      */
     #[RequiresWritableList]
     #[Route('/photos/{photo_id}/thumb', name: 'photo_thumb_put', methods: ['PUT'])]
-    public function putThumb(int $photo_id, ListRow $writable_list, Request $request): JsonResponse
+    public function putThumb(int $photo_id, ListRow $writable_list, Request $request): ApiResponse
     {
         $listId = $writable_list->id;
         $data = $this->readJpeg($request, Settings::MAX_THUMB_BYTES);
@@ -106,28 +106,28 @@ final readonly class PhotosController
             $this->photos->remove($tmp);
         }
 
-        return new JsonResponse(['ok' => true, 'revision' => $revision]);
+        return new ApiResponse(['ok' => true, 'revision' => $revision]);
     }
 
     /** Gives a remembered photo a new label (Python's `rename_photo`). */
     #[RequiresWritableList]
     #[Route('/photos/{photo_id}', name: 'photo_rename', methods: ['PATCH'])]
-    public function renamePhoto(int $photo_id, ListRow $writable_list, LabelBody $body): JsonResponse
+    public function renamePhoto(int $photo_id, ListRow $writable_list, LabelBody $body): ApiResponse
     {
         [$text, $emoji] = $this->lists->resolve($this->lists->label($body->label));
         [$photo, $revision] = $this->store->renamePhoto($writable_list->id, $photo_id, $text, $emoji);
 
-        return new JsonResponse(['photo' => $photo, 'revision' => $revision]);
+        return new ApiResponse(['photo' => $photo, 'revision' => $revision]);
     }
 
     /** Stops remembering a photo (Python's `forget_photo`). */
     #[RequiresWritableList]
     #[Route('/photos/{photo_id}', name: 'photo_forget', methods: ['DELETE'])]
-    public function forgetPhoto(int $photo_id, ListRow $writable_list): JsonResponse
+    public function forgetPhoto(int $photo_id, ListRow $writable_list): ApiResponse
     {
         $revision = $this->store->forgetPhoto($writable_list->id, $photo_id, $this->clock->now()->getTimestamp());
 
-        return new JsonResponse(['ok' => true, 'revision' => $revision]);
+        return new ApiResponse(['ok' => true, 'revision' => $revision]);
     }
 
     /**

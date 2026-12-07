@@ -9,6 +9,7 @@ use App\Photo\PhotoStorage;
 use App\Security\RequiresList;
 use App\Store\ListRow;
 use App\Store\Store;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -27,7 +28,7 @@ final readonly class ImagesController
      */
     #[RequiresList]
     #[Route('/images/{name}', name: 'image_get', methods: ['GET'])]
-    public function getImage(ListRow $current_list, string $name, string $size = 'full'): Response
+    public function getImage(ListRow $current_list, Request $request, string $name, string $size = 'full'): Response
     {
         if ($size !== 'full' && $size !== 'thumb') {
             throw ApiException::invalidSize();
@@ -48,6 +49,6 @@ final readonly class ImagesController
             throw ApiException::imageNotFound();
         }
 
-        return $this->photos->imageResponse($path);
+        return $this->photos->imageResponse($path, $request);
     }
 }

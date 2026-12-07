@@ -8,6 +8,7 @@ use App\Codes\CodeGenerator;
 use App\Codes\CodeNormalizer;
 use App\Exception\ApiException;
 use App\Exception\Conflict;
+use App\Http\ApiResponse;
 use App\Http\Body\CreateListBody;
 use App\Http\ListRequests;
 use App\RateLimit\RateLimitService;
@@ -18,7 +19,6 @@ use App\Store\Store;
 use PHPMD\Attribute\SuppressWarnings;
 use PHPMD\Rule\Design\CouplingBetweenObjects;
 use Psr\Clock\ClockInterface;
-use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -43,7 +43,7 @@ final readonly class ListsController
     }
 
     #[Route('/lists', name: 'list_create', methods: ['POST'])]
-    public function createList(Request $request, CreateListBody $body): JsonResponse
+    public function createList(Request $request, CreateListBody $body): ApiResponse
     {
         // The name is checked before the rate limits count the request.
         $name = $this->lists->listName($body->name);
@@ -59,7 +59,7 @@ final readonly class ListsController
                 continue;
             }
 
-            return new JsonResponse(['code' => $code, 'name' => $name], 201);
+            return new ApiResponse(['code' => $code, 'name' => $name], 201);
         }
 
         throw ApiException::couldNotCreateList();
@@ -67,19 +67,19 @@ final readonly class ListsController
 
     #[RequiresList]
     #[Route('/list', name: 'list_get', methods: ['GET'])]
-    public function getList(ListRow $current_list): JsonResponse
+    public function getList(ListRow $current_list): ApiResponse
     {
         [$name, $items, $photos, $revision] = $this->store->getList($current_list->id);
 
-        return new JsonResponse(['name' => $name, 'items' => $items, 'photos' => $photos, 'revision' => $revision]);
+        return new ApiResponse(['name' => $name, 'items' => $items, 'photos' => $photos, 'revision' => $revision]);
     }
 
     #[RequiresWritableList]
     #[Route('/list', name: 'list_rename', methods: ['PATCH'])]
-    public function renameList(ListRow $writable_list, CreateListBody $body): JsonResponse
+    public function renameList(ListRow $writable_list, CreateListBody $body): ApiResponse
     {
         $name = $this->lists->listName($body->name);
 
-        return new JsonResponse(['name' => $name, 'revision' => $this->store->rename($writable_list->id, $name)]);
+        return new ApiResponse(['name' => $name, 'revision' => $this->store->rename($writable_list->id, $name)]);
     }
 }

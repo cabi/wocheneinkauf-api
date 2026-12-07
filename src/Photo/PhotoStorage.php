@@ -8,6 +8,7 @@ use App\Config\Settings;
 use PHPMD\Attribute\SuppressWarnings;
 use PHPMD\Rule\Design\TooManyPublicMethods;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -185,24 +186,26 @@ final readonly class PhotoStorage
     }
 
     /**
-     * Reads an image file into the response to the client: image/jpeg, and
-     * image data that caches must not keep (app/main.py get_image). A full
-     * image is at most MAX_IMAGE_BYTES, so it fits in memory.
+     * Reads an image file and returns the response that sends it to the
+     * client (app/main.py get_image): image/jpeg, image data that caches must
+     * not keep, and the answers to a Range header that Starlette's
+     * FileResponse gives (ImageResponse). A full image is at most
+     * MAX_IMAGE_BYTES, so it fits in memory.
      *
      * @throws \RuntimeException when the file cannot be read
      */
-    public function imageResponse(string $path): Response
+    public function imageResponse(string $path, Request $request): Response
     {
         [$bytes, $error] = self::attempt(static fn (): string|false => file_get_contents($path));
         if ($error !== null || $bytes === false) {
             throw self::couldNot('read', $path, $error ?? 'empty result');
         }
+        [$modifiedAt, $error] = self::attempt(static fn (): int|false => filemtime($path));
+        if ($error !== null || $modifiedAt === false) {
+            throw self::couldNot('read', $path, $error ?? 'no modification time');
+        }
 
-        return new Response($bytes, headers: [
-            'Content-Type' => 'image/jpeg',
-            'Cache-Control' => 'no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
+        return (new ImageResponse($bytes, $modifiedAt))->for($request);
     }
 
     private function listDir(int $listId): string

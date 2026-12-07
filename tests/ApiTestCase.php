@@ -123,7 +123,7 @@ abstract class ApiTestCase extends WebTestCase
      *     json?: array<string, mixed>,
      *     raw?: string,
      *     query?: array<string, scalar|null>,
-     *     headers?: array<string, string>,
+     *     headers?: array<string, string|list<string>>,
      *     server?: array<string, string>,
      * } $options
      */
@@ -367,9 +367,11 @@ abstract class ApiTestCase extends WebTestCase
     }
 
     /**
-     * @param array<string, string> $headers
+     * A header with a list of values is sent repeated, once per value.
      *
-     * @return array<string, string>
+     * @param array<string, string|list<string>> $headers
+     *
+     * @return array<string, string|list<string>>
      */
     private static function serverFromHeaders(array $headers): array
     {

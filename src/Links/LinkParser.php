@@ -15,10 +15,16 @@ use RuntimeException;
 final readonly class LinkParser
 {
     /**
-     * Scheme and at least one host character; ends at whitespace or a quote/angle bracket.
-     * Whitespace includes U+001C to U+001F, which Python counts as whitespace and PCRE alone does not.
+     * The characters Python's \s matches (the whitespace of str.split()), named one by one:
+     * PCRE's \s counts U+180E, which Python does not.
      */
-    private const URL = '~\bhttps?://[^\s\x{1C}-\x{1F}<>"\'/?#.][^\s\x{1C}-\x{1F}<>"\']*~iu';
+    private const WHITESPACE = '\t\n\x0B\f\r\x1C\x1D\x1E\x1F \x85\xA0\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}';
+
+    /**
+     * Scheme and at least one host character; ends at whitespace or a quote/angle bracket.
+     * The lookbehind is Python's \b before the scheme: no letter, number or underscore.
+     */
+    private const URL = '~(?<![\p{L}\p{N}_])https?://[^'.self::WHITESPACE.'<>"\'/?#.][^'.self::WHITESPACE.'<>"\']*~iu';
     private const TRAILING = '.,;:!?';
     private const PAIRS = [')' => '(', ']' => '[', '}' => '{'];
 
@@ -137,7 +143,7 @@ final readonly class LinkParser
     /** Every run of whitespace becomes one space; the ends are trimmed. */
     private function collapseWhitespace(string $text): string
     {
-        $collapsed = preg_replace('/[\s\x{1C}-\x{1F}]+/u', ' ', $text) ?? throw new RuntimeException(preg_last_error_msg());
+        $collapsed = preg_replace('/['.self::WHITESPACE.']+/u', ' ', $text) ?? throw new RuntimeException(preg_last_error_msg());
 
         return trim($collapsed);
     }

@@ -24,7 +24,8 @@ final class ControllerAction
     public static function forRequest(Request $request): ?\ReflectionMethod
     {
         $controller = $request->attributes->get('_controller');
-        if (!\is_string($controller)) {
+        if (! \is_string($controller) || ! str_starts_with($controller, 'App\\')) {
+            // Also the redirect controller of the router (a trailing slash), which has no action of its own.
             return null;
         }
 

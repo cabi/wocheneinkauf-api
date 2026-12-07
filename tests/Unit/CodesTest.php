@@ -87,6 +87,17 @@ describe('test_codes.py', function (): void {
         }
     });
 
+    it('extra: NEL and NBSP are ignored as single bytes, the way a header carries them (app/codes.py normalize)', function (): void {
+        $norm = '0123456789abcdefghjkmnpqrs';
+        $normalize = CodeNormalizer::class;
+
+        expect($normalize::normalize("\x85".$norm))->toBe($norm)
+            ->and($normalize::normalize("\xA0".$norm))->toBe($norm)
+            ->and($normalize::normalize('0123'."\x85".'4567'.substr($norm, 8)))->toBe($norm)
+            // A UTF-8 NBSP is two bytes in a header, which makes the code too long: rejected, as in Python.
+            ->and($normalize::normalize("\xC2\xA0".$norm))->toBeNull();
+    });
+
     it('test_format_groups — format puts dashes after every four symbols', function (): void {
         expect(CodeGenerator::format('0123456789abcdefghjkmnpqrs'))->toBe('0123-4567-89ab-cdef-ghjk-mnpq-rs');
     });

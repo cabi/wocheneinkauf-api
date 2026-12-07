@@ -76,4 +76,24 @@ describe('test_links.py', function (): void {
             ->and($links->splitBulkParts('https://a.de/x, Käse'))->toBe(['https://a.de/x', ' Käse'])
             ->and($links->splitBulkParts("Brot;Butter\nEier"))->toBe(['Brot', 'Butter', 'Eier']);
     });
+
+    it('extra: a link ends at every whitespace of Python\'s \s, NBSP included (app/links.py _URL)', function (): void {
+        $links = new LinkParser();
+        expect($links->firstLink("siehe https://a.de/x\u{00A0}mehr"))->toBe('https://a.de/x')
+            ->and($links->firstLink("siehe https://a.de/x\u{2003}mehr"))->toBe('https://a.de/x')
+            ->and($links->firstLink("siehe https://a.de/x\u{3000}mehr"))->toBe('https://a.de/x')
+            ->and($links->firstLink("siehe https://a.de/x\u{0085}mehr"))->toBe('https://a.de/x')
+            // A zero width space is no whitespace in Python: it belongs to the link.
+            ->and($links->firstLink("https://a.de/x\u{200B}"))->toBe("https://a.de/x\u{200B}")
+            ->and($links->stripLinks("a https://a.de/x\u{00A0}b https://b.de\u{2003}c"))->toBe('a b c')
+            ->and($links->stripLinks("a\u{2028}https://a.de/x\u{2029}b"))->toBe('a b');
+    });
+
+    it('extra: a link starts after anything but a letter, a number or an underscore, like Python\'s \b (app/links.py _URL)', function (): void {
+        $links = new LinkParser();
+        expect($links->firstLink("cafe\u{0301}https://a.de"))->toBe('https://a.de')
+            ->and($links->firstLink('x_https://a.de'))->toBeNull()
+            ->and($links->firstLink('ähttps://a.de'))->toBeNull()
+            ->and($links->firstLink('一https://a.de'))->toBeNull();
+    });
 });

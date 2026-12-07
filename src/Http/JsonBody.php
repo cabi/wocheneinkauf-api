@@ -104,13 +104,40 @@ abstract readonly class JsonBody
     final protected static function integer(array $json, string $field): ?int
     {
         $value = $json[$field] ?? null;
-        if ($value === null) {
-            return null;
+
+        return $value === null ? null : self::integerValue($value, "body.$field");
+    }
+
+    /**
+     * An integer value of a JSON body, converted the way pydantic's lax mode
+     * converts it (the request models of app/main.py): an int stays, true and
+     * false become 1 and 0, a float must be whole and fit in 64 bits, and a
+     * string is parsed by RequestParams::integer().
+     */
+    final public static function integerValue(mixed $value, string $location): int
+    {
+        if (\is_int($value)) {
+            return $value;
+        }
+        if (\is_bool($value)) {
+            return $value ? 1 : 0;
+        }
+        if (\is_float($value)) {
+            // A float outside the 64-bit range fails in Python as well.
+            if ($value < -9223372036854775808.0 || $value >= 9223372036854775808.0) {
+                throw new ValidationFailed("$location: " . RequestParams::INTEGER_OVERFLOW);
+            }
+            if (\floor($value) !== $value) {
+                throw new ValidationFailed("$location: Input should be a valid integer, got a number with a fractional part");
+            }
+
+            return (int) $value;
+        }
+        if (\is_string($value)) {
+            return RequestParams::integer($value, $location);
         }
 
-        return \is_int($value)
-            ? $value
-            : throw new ValidationFailed("body.$field: Input should be a valid integer");
+        throw new ValidationFailed("$location: Input should be a valid integer");
     }
 
     /**
@@ -121,13 +148,46 @@ abstract readonly class JsonBody
     final protected static function boolean(array $json, string $field): ?bool
     {
         $value = $json[$field] ?? null;
-        if ($value === null) {
-            return null;
+
+        return $value === null ? null : self::booleanValue($value, "body.$field");
+    }
+
+    /**
+     * A boolean value of a JSON body, converted the way pydantic's lax mode
+     * converts it: true and false stay, 1 and 0 become true and false and every
+     * other whole number is an error, a float with a fraction is an error of the
+     * type, and a string is parsed by RequestParams::boolean().
+     */
+    final public static function booleanValue(mixed $value, string $location): bool
+    {
+        if (\is_bool($value)) {
+            return $value;
+        }
+        if (\is_int($value)) {
+            return match ($value) {
+                1 => true,
+                0 => false,
+                default => throw new ValidationFailed("$location: Input should be a valid boolean, unable to interpret input"),
+            };
+        }
+        if (\is_float($value)) {
+            if ($value === 1.0) {
+                return true;
+            }
+            if ($value === 0.0) {
+                return false;
+            }
+            if (\floor($value) === $value) {
+                throw new ValidationFailed("$location: Input should be a valid boolean, unable to interpret input");
+            }
+
+            throw new ValidationFailed("$location: Input should be a valid boolean");
+        }
+        if (\is_string($value)) {
+            return RequestParams::boolean($value, $location);
         }
 
-        return \is_bool($value)
-            ? $value
-            : throw new ValidationFailed("body.$field: Input should be a valid boolean");
+        throw new ValidationFailed("$location: Input should be a valid boolean");
     }
 
     /**

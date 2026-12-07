@@ -6,6 +6,7 @@ namespace App\Controller;
 
 use App\Config\Settings;
 use App\Exception\ApiException;
+use App\Http\ApiResponse;
 use App\Http\Body\AddItemsBody;
 use App\Http\Body\MoveItemBody;
 use App\Http\Body\PatchItemBody;
@@ -17,7 +18,6 @@ use PHPMD\Attribute\SuppressWarnings;
 use PHPMD\Rule\CleanCode\BooleanArgumentFlag;
 use PHPMD\Rule\Design\CouplingBetweenObjects;
 use Psr\Clock\ClockInterface;
-use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\Routing\Attribute\Route;
 
 /**
@@ -40,7 +40,7 @@ final readonly class ItemsController
 
     #[RequiresWritableList]
     #[Route('/items', name: 'item_add', methods: ['POST'])]
-    public function addItems(ListRow $writable_list, AddItemsBody $body): JsonResponse
+    public function addItems(ListRow $writable_list, AddItemsBody $body): ApiResponse
     {
         $author = $this->lists->normalizeAuthor($body->author);
         $note = $this->lists->cleanNote($body->note);
@@ -54,7 +54,7 @@ final readonly class ItemsController
 
             [$item, $revision] = $this->store->addPhotoItem($writable_list->id, $body->photoId, $textEmoji, $author, $now, $this->lists->resolve(...), $note);
 
-            return new JsonResponse(['created' => [$item], 'skipped' => 0, 'revision' => $revision]);
+            return new ApiResponse(['created' => [$item], 'skipped' => 0, 'revision' => $revision]);
         }
 
         $items = $this->lists->splitBulk($body->text ?? '');
@@ -68,12 +68,12 @@ final readonly class ItemsController
 
         [$created, $skipped, $revision] = $this->store->addItems($writable_list->id, $items, $author, $now, $note);
 
-        return new JsonResponse(['created' => $created, 'skipped' => $skipped, 'revision' => $revision]);
+        return new ApiResponse(['created' => $created, 'skipped' => $skipped, 'revision' => $revision]);
     }
 
     #[RequiresWritableList]
     #[Route('/items/{item_id}', name: 'item_update', methods: ['PATCH'])]
-    public function updateItem(int $item_id, ListRow $writable_list, PatchItemBody $body, ?int $base = null): JsonResponse
+    public function updateItem(int $item_id, ListRow $writable_list, PatchItemBody $body, ?int $base = null): ApiResponse
     {
         $note = $body->noteGiven ? $this->lists->cleanNote($body->note) : null;
         if ($body->changesNothing()) {
@@ -97,32 +97,32 @@ final readonly class ItemsController
             $base,
         );
 
-        return new JsonResponse($item);
+        return new ApiResponse($item);
     }
 
     #[RequiresWritableList]
     #[Route('/items/{item_id}/move', name: 'item_move', methods: ['POST'])]
-    public function moveItem(int $item_id, ListRow $writable_list, MoveItemBody $body): JsonResponse
+    public function moveItem(int $item_id, ListRow $writable_list, MoveItemBody $body): ApiResponse
     {
         if ($body->after === $item_id) {
             throw ApiException::cannotMoveAfterItself();
         }
 
-        return new JsonResponse(['ok' => true, 'revision' => $this->store->moveItem($writable_list->id, $item_id, $body->after)]);
+        return new ApiResponse(['ok' => true, 'revision' => $this->store->moveItem($writable_list->id, $item_id, $body->after)]);
     }
 
     #[RequiresWritableList]
     #[Route('/items/{item_id}', name: 'item_delete', methods: ['DELETE'])]
-    public function deleteItem(int $item_id, ListRow $writable_list, ?int $base = null): JsonResponse
+    public function deleteItem(int $item_id, ListRow $writable_list, ?int $base = null): ApiResponse
     {
-        return new JsonResponse(['ok' => true, 'revision' => $this->store->deleteItem($writable_list->id, $item_id, $this->clock->now()->getTimestamp(), $base)]);
+        return new ApiResponse(['ok' => true, 'revision' => $this->store->deleteItem($writable_list->id, $item_id, $this->clock->now()->getTimestamp(), $base)]);
     }
 
     #[RequiresWritableList]
     #[Route('/items', name: 'items_delete_done', methods: ['DELETE'])]
     // `done` is the query parameter of app/main.py (done: bool = False), not a flag of this method.
     #[SuppressWarnings(BooleanArgumentFlag::class)]
-    public function deleteDone(ListRow $writable_list, bool $done = false): JsonResponse
+    public function deleteDone(ListRow $writable_list, bool $done = false): ApiResponse
     {
         if (!$done) {
             throw ApiException::onlyDoneSupported();
@@ -130,6 +130,6 @@ final readonly class ItemsController
 
         [$removed, $revision] = $this->store->deleteDone($writable_list->id, $this->clock->now()->getTimestamp());
 
-        return new JsonResponse(['ok' => true, 'removed' => $removed, 'revision' => $revision]);
+        return new ApiResponse(['ok' => true, 'removed' => $removed, 'revision' => $revision]);
     }
 }

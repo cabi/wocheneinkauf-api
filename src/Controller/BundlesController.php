@@ -9,12 +9,12 @@ use App\Codes\CodeNormalizer;
 use App\Config\Settings;
 use App\Exception\ApiException;
 use App\Exception\Conflict;
+use App\Http\ApiResponse;
 use App\Http\Body\CreateBundleBody;
 use App\RateLimit\RateLimitService;
 use App\Security\RequiresBundle;
 use App\Store\Store;
 use Psr\Clock\ClockInterface;
-use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -43,7 +43,7 @@ final readonly class BundlesController
     }
 
     #[Route('/bundles', name: 'bundle_create', methods: ['POST'])]
-    public function createBundle(Request $request, CreateBundleBody $body): JsonResponse
+    public function createBundle(Request $request, CreateBundleBody $body): ApiResponse
     {
         // The codes are normalized and deduplicated in their order; a code that is not one stays as ''.
         $norms = array_keys(array_fill_keys(array_map(
@@ -78,7 +78,7 @@ final readonly class BundlesController
                 continue;
             }
 
-            return new JsonResponse(['token' => $token], 201);
+            return new ApiResponse(['token' => $token], 201);
         }
 
         throw ApiException::couldNotCreateBundle();
@@ -89,8 +89,8 @@ final readonly class BundlesController
      */
     #[RequiresBundle]
     #[Route('/bundle', name: 'bundle_get', methods: ['GET'])]
-    public function getBundle(array $bundle): JsonResponse
+    public function getBundle(array $bundle): ApiResponse
     {
-        return new JsonResponse(['lists' => $bundle]);
+        return new ApiResponse(['lists' => $bundle]);
     }
 }

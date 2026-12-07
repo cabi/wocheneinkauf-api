@@ -6,8 +6,9 @@ namespace App\Web;
 
 use App\Config\Settings;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
-use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Symfony\Component\HttpKernel\KernelEvents;
 
 /**
@@ -16,7 +17,8 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * express this route: a static route for "/einkauf" makes the router answer
  * "/einkauf/" with its own 301 redirect to "/einkauf", and the shell route
  * "/einkauf/" alone answers "/einkauf" with a 301 redirect too. The listener
- * therefore runs before the router.
+ * therefore runs before the router. The route is registered for GET only: every
+ * other method gets the 405 of a route that does not fit the method.
  */
 #[AsEventListener(event: KernelEvents::REQUEST, priority: 33)]
 final readonly class PrefixRedirectListener
@@ -30,10 +32,14 @@ final readonly class PrefixRedirectListener
         $prefix = $this->settings->apiPrefix;
         $request = $event->getRequest();
 
-        if ('' === $prefix || ! $event->isMainRequest() || ! $request->isMethodCacheable() || $prefix !== $request->getPathInfo()) {
+        if ('' === $prefix || ! $event->isMainRequest() || $prefix !== $request->getPathInfo()) {
             return;
         }
 
-        $event->setResponse(new RedirectResponse($prefix.'/', 308));
+        if (! $request->isMethod('GET')) {
+            throw new MethodNotAllowedHttpException(['GET'], 'Method Not Allowed');
+        }
+
+        $event->setResponse(new Response('', 308, ['Location' => $prefix.'/', 'Content-Length' => '0']));
     }
 }

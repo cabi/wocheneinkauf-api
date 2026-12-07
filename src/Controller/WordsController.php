@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Emoji\EmojiWords;
-use Symfony\Component\HttpFoundation\JsonResponse;
+use App\Http\ApiResponse;
 use Symfony\Component\Routing\Attribute\Route;
 
 /** GET /words: the words with their emoji (app/main.py words). */
@@ -17,9 +17,9 @@ final readonly class WordsController
     }
 
     #[Route('/words', name: 'words', methods: ['GET'])]
-    public function words(): JsonResponse
+    public function words(): ApiResponse
     {
-        return new JsonResponse([
+        return new ApiResponse([
             'hash' => $this->words->wordsHash(),
             'words' => $this->words->words(),
         ]);

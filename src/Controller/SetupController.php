@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Http\ApiResponse;
 use App\Http\CacheControlBag;
 use App\Setup\MigrationFailed;
 use App\Setup\MigrationService;
@@ -11,7 +12,6 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\JsonException;
-use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -32,7 +32,7 @@ final readonly class SetupController
     }
 
     #[Route('/setup/migrate', name: 'setup_migrate', methods: ['POST'])]
-    public function migrate(Request $request): JsonResponse
+    public function migrate(Request $request): ApiResponse
     {
         if ('' === $this->token) {
             return $this->response(404, ['detail' => 'Not Found']);
@@ -66,9 +66,9 @@ final readonly class SetupController
     }
 
     /** @param array<string, mixed> $body */
-    private function response(int $status, array $body): JsonResponse
+    private function response(int $status, array $body): ApiResponse
     {
-        $response = new JsonResponse($body, $status);
+        $response = new ApiResponse($body, $status);
         CacheControlBag::setCacheControl($response, 'no-store');
 
         return $response;

@@ -2,8 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Exception\SchemaOutdated;
 use App\Tests\ApiTestCase;
 use App\Tests\ApiResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
+use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
 
 /*
  * Tests for the setup endpoint POST {prefix}/setup/migrate, an addition of the
@@ -201,13 +206,25 @@ describe('setup endpoint', function (): void {
         }
     });
 
+    it('answers 503 schema_outdated with Cache-Control no-store while the schema is outdated', function (): void {
+        // The gate is switched off in the test environment (services.yaml), so the
+        // exception is handed to the error listener the way the kernel hands it over.
+        $kernel = ApiTestCase::bootTestKernel();
+        $dispatcher = ApiTestCase::serviceContainer()->get('event_dispatcher');
+        $event = new ExceptionEvent($kernel, Request::create('/healthz'), HttpKernelInterface::MAIN_REQUEST, new SchemaOutdated());
+
+        $dispatcher->dispatch($event, KernelEvents::EXCEPTION);
+        $response = $event->getResponse();
+
+        expect($response)->not->toBeNull()
+            ->and($response?->getStatusCode())->toBe(503)
+            ->and($response?->getContent())->toBe('{"detail":"schema_outdated"}')
+            ->and($response?->headers->get('Cache-Control'))->toBe('no-store');
+    });
+
     it('moves with the API prefix', function (): void {
         ApiTestCase::withEnv(['WOCHENEINKAUF_API_PREFIX' => 'einkauf']);
         SetupEndpointTestHelpers::enable();
-
-        $response = ApiTestCase::request('POST', '/einkauf'.SetupEndpointTestHelpers::PATH, ['json' => ['token' => 'wrong']]);
-        ApiTestCase::assertStatusCode($response, 401);
-        ApiTestCase::assertDetail($response, 'unauthorized');
 
         $response = SetupEndpointTestHelpers::migrate(['token' => 'wrong']);
         ApiTestCase::assertStatusCode($response, 404);

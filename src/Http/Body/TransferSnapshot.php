@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Body;
 
 use App\Exception\ValidationFailed;
+use App\Http\JsonBody;
 
 /**
  * The snapshot of the item in the body of a transfer (Python's
@@ -105,11 +106,7 @@ final readonly class TransferSnapshot
             throw new ValidationFailed("$location.$field: Field required");
         }
 
-        $value = $json[$field];
-
-        return \is_int($value)
-            ? $value
-            : throw new ValidationFailed("$location.$field: Input should be a valid integer");
+        return JsonBody::integerValue($json[$field], "$location.$field");
     }
 
     /**
@@ -121,11 +118,7 @@ final readonly class TransferSnapshot
             throw new ValidationFailed("$location.$field: Field required");
         }
 
-        $value = $json[$field];
-
-        return \is_bool($value)
-            ? $value
-            : throw new ValidationFailed("$location.$field: Input should be a valid boolean");
+        return JsonBody::booleanValue($json[$field], "$location.$field");
     }
 
     /**
@@ -138,8 +131,6 @@ final readonly class TransferSnapshot
             return null;
         }
 
-        return \is_bool($value)
-            ? $value
-            : throw new ValidationFailed("$location.$field: Input should be a valid boolean");
+        return JsonBody::booleanValue($value, "$location.$field");
     }
 }

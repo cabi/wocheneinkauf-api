@@ -22,7 +22,16 @@ final readonly class SecurityHeadersListener
     {
         $route = $event->getRequest()->attributes->get('_route');
 
-        if ($route !== WebShellController::SHELL_ROUTE && $route !== WebShellController::ASSET_ROUTE) {
+        $response = $event->getResponse();
+
+        // The page of a missing build (503, webclient.py:28) carries the headers too; FastAPI's
+        // errors, such as the 405 of a HEAD request, carry none.
+        $shellAnswers = WebShellController::SHELL_ROUTE === $route && ($response->isSuccessful() || 503 === $response->getStatusCode());
+
+        // Only a served asset carries the headers. The 404 of a missing one is FastAPI's bare JSON error (webclient.py:56).
+        $assetAnswers = WebShellController::ASSET_ROUTE === $route && $response->isSuccessful();
+
+        if (! $shellAnswers && ! $assetAnswers) {
             return;
         }
 

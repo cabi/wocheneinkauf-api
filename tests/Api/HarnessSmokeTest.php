@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Tests\ApiTestCase;
 use Symfony\Component\Clock\Clock;
+use Symfony\Component\Dotenv\Dotenv;
 
 /*
  * Harness smoke checks: proves the schema is applied, the test database is the
@@ -13,6 +14,15 @@ use Symfony\Component\Clock\Clock;
 
 it('applies the schema and connects to the test database', function (): void {
     $connection = ApiTestCase::secondConnection();
+    // The expected name comes from the connection itself, so isolated databases (wek_*) pass
+    // too; the guard is that the run does not hit the development database of .env.
+    $configured = (string) $connection->getDatabase();
+    $env = (new Dotenv())->parse((string) file_get_contents(dirname(__DIR__, 2).'/.env'));
+    $developmentUrl = $env['DATABASE_URL'] ?? '';
+    if (!\is_string($developmentUrl)) {
+        throw new RuntimeException('.env has no DATABASE_URL');
+    }
+    $development = (string) parse_url($developmentUrl, PHP_URL_PATH);
 
     $tables = $connection->fetchFirstColumn(
         "SELECT TABLE_NAME FROM information_schema.TABLES
@@ -22,7 +32,8 @@ it('applies the schema and connects to the test database', function (): void {
     );
 
     expect($tables)->toBe(['bundles', 'items', 'item_transfers', 'lists', 'photos', 'rate_buckets'])
-        ->and($connection->fetchOne('SELECT DATABASE()'))->toBe('wocheneinkauf_test');
+        ->and($connection->fetchOne('SELECT DATABASE()'))->toBe($configured)
+        ->and($configured)->not->toBe(ltrim($development, '/'));
 });
 
 it('resets tables so ids restart at 1', function (): void {

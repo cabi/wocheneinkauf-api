@@ -220,6 +220,27 @@ describe('current_list', function (): void {
         ApiTestCase::assertStatusCode($third, 429);
         ApiTestCase::assertDetail($third, 'rate_limited');
     });
+
+    it('extra: a header that reaches the server as one joined value is rejected, as in the source (app/main.py current_list)', function (): void {
+        // Starlette's Headers.get() returns the first LINE. Lines that a client or a proxy
+        // joined with ", " are one value there too, and "code, bogus" is not a code. The
+        // SAPIs deliver repeated lines the same way, so the port never sees them apart.
+        $code = ApiTestCase::createList();
+        $unknown = AuthConformanceTestHelpers::UNKNOWN;
+
+        $list = ApiTestCase::request('GET', '/list', ['headers' => ['X-Wocheneinkauf-List' => $code.', '.$unknown]]);
+        ApiTestCase::assertStatusCode($list, 404);
+        ApiTestCase::assertDetail($list, 'list_not_found');
+
+        $created = ApiTestCase::request('POST', '/bundles', ['json' => ['codes' => [$code, ApiTestCase::createList('B')]]]);
+        ApiTestCase::assertStatusCode($created, 201);
+        $token = $created->json['token'] ?? null;
+        ApiTestCase::assertIsString($token);
+
+        $bundle = ApiTestCase::request('GET', '/bundle', ['headers' => ['X-Wocheneinkauf-Bundle' => $token.', bogus']]);
+        ApiTestCase::assertStatusCode($bundle, 404);
+        ApiTestCase::assertDetail($bundle, 'bundle_not_found');
+    });
 });
 
 describe('last_access_at', function (): void {

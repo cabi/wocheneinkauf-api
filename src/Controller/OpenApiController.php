@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Http\ApiResponse;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
-use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Attribute\AsController;
 use Symfony\Component\Yaml\Yaml;
 
@@ -23,15 +23,15 @@ final readonly class OpenApiController
     ) {
     }
 
-    public function __invoke(): JsonResponse
+    public function __invoke(): ApiResponse
     {
         $document = Yaml::parseFile($this->projectDir.'/docs/02-openapi.yaml');
         if (! \is_array($document)) {
             throw new \UnexpectedValueException('docs/02-openapi.yaml must hold a mapping.');
         }
 
-        $response = new JsonResponse($document);
-        $response->setEncodingOptions(JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $response = new ApiResponse($document);
+        $response->setEncodingOptions(JSON_PRETTY_PRINT | ApiResponse::ENCODING_OPTIONS);
 
         return $response;
     }

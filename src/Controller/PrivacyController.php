@@ -27,7 +27,8 @@ final readonly class PrivacyController
             throw ApiException::privacyNoticeDisabled();
         }
 
-        $lang = $request->query->get('lang');
+        // A repeated parameter ("?lang[]=de") is a list: FastAPI leaves it None and picks the language from Accept-Language.
+        $lang = $request->query->all()['lang'] ?? null;
         if (! \is_string($lang) || ! \in_array($lang, PrivacyNotice::LANGS, true)) {
             $lang = AcceptLanguagePicker::pickLang($request->headers->get('Accept-Language'));
         }

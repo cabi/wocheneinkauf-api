@@ -238,5 +238,38 @@ describe('test_webclient.py', function (): void {
         ApiTestCase::withEnv(['WOCHENEINKAUF_LONG_POLL_SECONDS' => '123']);
 
         expect(ApiTestCase::request('GET', '/')->raw)->toContain('content="123"');
+        expect(ApiTestCase::request('GET', '/')->raw)->toContain('content="123"');
+    });
+
+    it('extra: a missing asset answers FastAPI\'s bare 404 without the shell\'s headers, a served asset keeps them (webclient.py:46)', function (): void {
+        $missing = ApiTestCase::request('GET', '/assets/missing.js');
+        expect($missing->status)->toBe(404)
+            ->and($missing->raw)->toBe('{"detail":"Not Found"}')
+            ->and($missing->headers)->not->toHaveKeys(['content-security-policy', 'referrer-policy', 'x-content-type-options', 'cache-control']);
+
+        $asset = ApiTestCase::request('GET', '/assets/main-12345678.js');
+        expect($asset->status)->toBe(200)
+            ->and($asset->headers['cache-control'] ?? null)->toBe('public, max-age=31536000, immutable')
+            ->and($asset->headers['content-security-policy'] ?? null)->toContain("default-src 'none'")
+            ->and($asset->headers['referrer-policy'] ?? null)->toBe('no-referrer')
+            ->and($asset->headers['x-content-type-options'] ?? null)->toBe('nosniff');
+    });
+
+    it('extra: the bare API prefix redirects with 308 and an empty body, as webclient.py:43 does', function (): void {
+        ApiTestCase::withEnv(['WOCHENEINKAUF_API_PREFIX' => 'einkauf']);
+        $browser = ApiTestCase::browser();
+        $browser->followRedirects(false);
+
+        try {
+            $redirect = ApiTestCase::request('GET', '/einkauf');
+        } finally {
+            $browser->followRedirects(true);
+        }
+
+        expect($redirect->status)->toBe(308)
+            ->and($redirect->raw)->toBe('')
+            ->and($redirect->headers['location'] ?? null)->toBe('/einkauf/')
+            ->and($redirect->headers['content-length'] ?? null)->toBe('0')
+            ->and($redirect->headers)->not->toHaveKey('content-type');
     });
 });

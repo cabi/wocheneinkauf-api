@@ -12,6 +12,7 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Symfony\Component\HttpKernel\KernelEvents;
 
 /**
@@ -25,12 +26,29 @@ final readonly class ApiErrorListener
 {
     public function __construct(
         private LoggerInterface $logger,
+        private MatchingRoute $routes,
     ) {
     }
 
     public function __invoke(ExceptionEvent $event): void
     {
-        $event->setResponse($this->response($event->getThrowable()));
+        $exception = $event->getThrowable();
+        $response = $this->response($exception);
+
+        if ($exception instanceof MethodNotAllowedHttpException) {
+            // FastAPI names the methods of the first route the path fits; the router's Allow header merges every route's methods.
+            $methods = $this->routes->first($event->getRequest()->getPathInfo())?->getMethods() ?? [];
+            if ($methods !== []) {
+                $response->headers->set('Allow', strtoupper(implode(', ', $methods)));
+            }
+        }
+
+        if ($event->getRequest()->isMethod('HEAD')) {
+            // The body of a HEAD response is dropped (Response::prepare()); its length is sent anyway, as Starlette does.
+            $response->headers->set('Content-Length', (string) \strlen((string) $response->getContent()));
+        }
+
+        $event->setResponse($response);
         $event->stopPropagation();
     }
 
@@ -42,11 +60,22 @@ final readonly class ApiErrorListener
             default => $this->internalError($exception),
         };
 
-        return JsonResponse::fromJsonString(
+        $response = JsonResponse::fromJsonString(
             json_encode(['detail' => $detail], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             $status,
-            $this->headers($exception),
+            $exception instanceof HttpExceptionInterface ? $exception->getHeaders() : [],
         );
+
+        if ($exception instanceof SchemaOutdated) {
+            // The plain "no-store" of healthz in app/main.py; ResponseHeaderBag would make it "no-store, private".
+            CacheControlBag::setCacheControl($response, 'no-store');
+        }
+
+        if ($exception instanceof RateLimited) {
+            $response->headers->set('Retry-After', (string) $exception->retryAfter);
+        }
+
+        return $response;
     }
 
     /** FastAPI's own texts for the two errors the framework raises without a message of its own. */
@@ -72,16 +101,4 @@ final readonly class ApiErrorListener
         return [500, 'Internal Server Error'];
     }
 
-    /** @return array<string, string> */
-    private function headers(\Throwable $exception): array
-    {
-        if ($exception instanceof RateLimited) {
-            return ['Retry-After' => (string) $exception->retryAfter];
-        }
-        if ($exception instanceof SchemaOutdated) {
-            return ['Cache-Control' => 'no-store'];
-        }
-
-        return [];
-    }
 }
