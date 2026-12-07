@@ -1115,18 +1115,31 @@ The test suite of the port pins edge rules of the Python service that the
 endpoint sections above do not spell out. Each rule holds for both
 implementations:
 
-- A path with a trailing slash (`P/healthz/`) fits no route and ends in the
-  web catch-all, which answers `404` `{"detail": "Not Found"}` without the
-  security headers and without `Cache-Control`, unless the first path
-  section is a private one (`app/webclient.py:46-56,62-70`,
-  `src/Http/RouterParityListener.php:55-57`,
-  `tests/Api/RouterParityTest.php:52-65`).
+- A path with a trailing slash fits the web catch-all only
+  (`app/webclient.py:46-56,62-70`): `GET` answers `404` `{"detail": "Not Found"}`
+  without the security headers and without `Cache-Control`, unless the first
+  path section is a private one; every other method answers `405` with
+  `Allow: GET`. The router of the port would redirect to the route without the
+  slash instead where that is a route (`P/healthz/`), which
+  `src/Http/RouterParityListener.php:43-49` answers for
+  (`tests/Api/RouterParityTest.php:51-73`).
+- The route a path fits is looked up on the decoded path, as Starlette does:
+  `/items%2F1` is `/items/1`, and the private sections are read from the
+  decoded path too (`src/Http/MatchingRoute.php:27`,
+  `src/Http/NoStoreListener.php:47`, `tests/Api/RouterParityTest.php:75-107`).
 - No route of `app/main.py` lists `HEAD` (`app/main.py:321-712`), so `HEAD`
   answers `405` with an `Allow` header and an empty body
-  (`src/Http/RouterParityListener.php:48-53`,
-  `tests/Api/RouterParityTest.php:66-88`). Every `405` carries `Allow` with
+  (`src/Http/RouterParityListener.php:51-56`, `tests/Api/RouterParityTest.php:75-107`).
+  Every `405` carries `Allow` with
   the methods of the first route the path fits
   (`src/Http/ApiErrorListener.php:38-44`).
+- A list code is normalised like `codes.normalize` (`app/codes.py:31-36`) for
+  the two ways it arrives: in the text of a JSON body or URL path every
+  whitespace of Python's `str.split()` is ignored and bytes that are no UTF-8
+  make the code invalid; in a header, which arrives as latin-1 with one byte
+  per character, NEL and NBSP count as whitespace as the single bytes `0x85`
+  and `0xA0` (`src/Codes/CodeNormalizer.php:33-56`,
+  `tests/Unit/CodesTest.php:90-111`).
 - Responses that get no `Cache-Control` header in Python get none in the
   port: `GET /healthz`, `/info`, `/words`, `/privacy`, `GET /bundle`,
   `POST /bundles` and the catch-all `404` outside the private sections. The
