@@ -21,7 +21,7 @@ ddev exec npm ci --prefix web
 ddev composer test          # creates the test database, then runs Pest
 make test                    # same, via the Makefile
 make qa                      # tests + PHPStan + PHPMD
-make release                 # production release for the FTP upload, needs deploy/.env.production.local
+make release                 # production release for the upload, needs deploy/.env.production.local
 make release-stage           # the built release on Apache and php-fpm (make release-unstage stops it)
 ```
 
@@ -59,6 +59,14 @@ overrides what the test suite needs (separate database
 `composer test` and `make test` create the `wocheneinkauf_test` database
 (`test:prepare`) before running Pest, so no manual step is needed. `.ddev`
 also creates and grants the database on every `ddev start`.
+
+Two settings keep PHP workers free on small hosting packages:
+`WOCHENEINKAUF_EVENTS_PER_LIST` (default 4) and `WOCHENEINKAUF_EVENTS_TOTAL`
+(default 0, off) limit how many long polls (`GET /events`) may be open at the
+same time. A poll above a limit gets `429` with a `Retry-After` header. When
+`DEFAULT_URI` is an `https://` address, the server redirects every plain HTTP
+request to HTTPS; `make release` adds that redirect to the `public/.htaccess`
+of the release.
 
 ## Writing tests
 
@@ -112,11 +120,13 @@ is pending, the API answers every request with `503 {"detail": "schema_outdated"
 only the web shell and the setup endpoint stay available.
 
 - Development: `ddev exec bin/console doctrine:migrations:migrate -n`.
-- Production: set `WOCHENEINKAUF_SETUP_TOKEN` and call
+- Production: set `WOCHENEINKAUF_SETUP_TOKEN` (at least 32 characters, the
+  release build refuses a shorter one) and call
   `POST {prefix}/setup/migrate` with the JSON body `{"token": "<token>"}`. It
   answers `200 {"ok": true, "migrations": <n>}`, `401 {"detail": "unauthorized"}`
   for a wrong token and `500 {"detail": "migration failed"}` when a migration
-  fails. Without a token the endpoint does not exist (404).
+  fails. Wrong tokens count in the `not_found` rate limit (30 per minute and
+  client, then `429`). Without a token the endpoint does not exist (404).
 
 ## Documentation
 
@@ -131,11 +141,12 @@ in the target".
 
 ## Deployment
 
-The server is deployed over FTP, without SSH: `make release` assembles
-`var/release` with a production `vendor/` directory and the configuration from
+The server is deployed without SSH: `make release` assembles `var/release`
+with a production `vendor/` directory and the configuration from
 `deploy/.env.production.local` compiled into `.env.local.php`. The directory is
-uploaded as a whole to a shared hosting account (Apache or compatible with
-`.htaccess`, PHP 8.4, one MariaDB database). The database migrations run
+uploaded over SFTP or FTPS into a fresh directory of a shared hosting account
+(Apache or compatible with `.htaccess`, PHP 8.4, one MariaDB database), and
+the document root is pointed at its `public/` directory. The database migrations run
 through `POST {prefix}/setup/migrate`, protected by `WOCHENEINKAUF_SETUP_TOKEN`.
 
 Requirements for the hoster, the upload order, the first setup, updates,
