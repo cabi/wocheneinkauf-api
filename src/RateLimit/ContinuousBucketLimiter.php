@@ -11,6 +11,10 @@ use Symfony\Component\RateLimiter\Storage\StorageInterface;
  * Port of Python's app.ratelimit.RateLimiter: token buckets that refill
  * continuously, one bucket per `$bucket` name and `$key`. The state of every
  * bucket is saved in the storage under the id `$bucket:$key`.
+ *
+ * Python runs in one process, php-fpm workers run in parallel: hit() runs its
+ * read-modify-write under a BucketLock when one is given (the container's
+ * limiter has one), so that two workers cannot both take the last token.
  */
 final class ContinuousBucketLimiter
 {
@@ -20,6 +24,7 @@ final class ContinuousBucketLimiter
     public function __construct(
         private readonly StorageInterface $storage,
         private readonly ClockInterface $clock,
+        private readonly ?BucketLock $lock = null,
     ) {
     }
 
@@ -36,10 +41,20 @@ final class ContinuousBucketLimiter
             return null;
         }
 
+        $id = $bucket.':'.$key;
+
+        if ($this->lock !== null) {
+            return $this->lock->run($id, fn (): ?float => $this->take($id, $limit, $perSeconds));
+        }
+
+        return $this->take($id, $limit, $perSeconds);
+    }
+
+    private function take(string $id, int $limit, float $perSeconds): ?float
+    {
         $now = $this->now();
         $rate = $limit / $perSeconds;
         $capacity = (float) $limit;
-        $id = $bucket.':'.$key;
         $state = $this->fetch($id)?->refilled($now, $rate, $capacity) ?? BucketState::full($id, $now, $rate, $capacity);
         $retryAfter = $state->retryAfter();
 
