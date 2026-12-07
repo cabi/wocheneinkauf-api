@@ -68,7 +68,8 @@ describe('test_api.py', function (): void {
 
         expect($body['api_url'] ?? null)->toBe('https://api.example.org')
             ->and($body['share_url'] ?? null)->toBe('https://share.example.org')
-            ->and($body['privacy'] ?? 'missing')->toBeNull();
+            ->and(array_key_exists('privacy', $body))->toBeTrue()
+            ->and($body['privacy'])->toBeNull();
 
         ApiTestCase::assertStatusCode(ApiTestCase::request('GET', '/privacy'), 404);
     });

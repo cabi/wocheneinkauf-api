@@ -34,12 +34,6 @@ it('resets tables so ids restart at 1', function (): void {
     expect($connection->fetchOne('SELECT id FROM lists'))->toBe(1);
 });
 
-it('answers 404 for the not yet existing /healthz route', function (): void {
-    $response = ApiTestCase::request('GET', '/healthz');
-
-    ApiTestCase::assertStatusCode($response, 404);
-});
-
 it('exposes env overrides to the next kernel boot', function (): void {
     ApiTestCase::withEnv(['WOCHENEINKAUF_MAX_PERSISTENT_PHOTOS' => '7']);
 

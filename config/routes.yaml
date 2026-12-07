@@ -2,3 +2,12 @@ controllers:
     resource: ../src/Controller/
     type: attribute
     prefix: '%wocheneinkauf.api_prefix%'
+
+# The web shell is not an API controller, but it moves with the API prefix:
+# the shell is the entry point of the deployment. Its catch-all route sits
+# behind the API routes, like the Python source registers it. The redirect
+# from the bare prefix ("/einkauf") lives in App\Web\PrefixRedirectListener.
+web:
+    resource: ../src/Web/
+    type: attribute
+    prefix: '%wocheneinkauf.api_prefix%'

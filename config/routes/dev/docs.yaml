@@ -1,0 +1,7 @@
+# Files in config/routes/dev/ are loaded in the dev environment only.
+# The OpenAPI document is served in development only (docs/01-spec.md,
+# "Portability"); the controller carries no route attribute of its own.
+openapi_json:
+    path: '%wocheneinkauf.api_prefix%/docs.json'
+    controller: App\Controller\OpenApiController
+    methods: [GET]

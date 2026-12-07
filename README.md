@@ -23,8 +23,9 @@ make test                    # same, via the Makefile
 make qa                      # tests + PHPStan + PHPMD
 ```
 
-The site is served at <http://wocheneinkauf-api.ddev.site> (docroot `public/`),
-the API is mounted under `/api` once resources exist.
+The site is served at <http://wocheneinkauf-api.ddev.site> (docroot `public/`).
+The API and the web shell are mounted under `WOCHENEINKAUF_API_PREFIX` (default
+`/`): the shell answers at `{prefix}/` and the API routes under the same prefix.
 
 `make help` lists the host-side wrappers for the ddev commands (`start`,
 `stop`, `logs`, `ssh`, `test`, `phpstan`, `phpmd`, `qa`, `build`, ...).
@@ -90,6 +91,19 @@ binding, and helper names must not start with `test`):
 `web/` holds the Vite/TypeScript client copied from the Python deployment
 (`web/e2e` and `web/test-server.mjs` included). Build it with
 `ddev exec npm run build --prefix web`; Vite writes the build to `app/web/`.
+
+## Setup
+
+Doctrine migrations in `src/Migrations/` create the schema. While a migration
+is pending, the API answers every request with `503 {"detail": "schema_outdated"}`;
+only the web shell and the setup endpoint stay available.
+
+- Development: `ddev exec bin/console doctrine:migrations:migrate -n`.
+- Production: set `WOCHENEINKAUF_SETUP_TOKEN` and call
+  `POST {prefix}/setup/migrate` with the JSON body `{"token": "<token>"}`. It
+  answers `200 {"ok": true, "migrations": <n>}`, `401 {"detail": "unauthorized"}`
+  for a wrong token and `500 {"detail": "migration failed"}` when a migration
+  fails. Without a token the endpoint does not exist (404).
 
 ## Documentation
 

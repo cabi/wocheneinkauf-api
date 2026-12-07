@@ -10,6 +10,14 @@ parameters:
     # Routing reads container parameters only (plan decision 2); the processor gives the
     # normalized prefix of Settings::$apiPrefix.
     wocheneinkauf.api_prefix: '%env(api_prefix:WOCHENEINKAUF_API_PREFIX)%'
+    # The build output of web/, served by the web shell (gitignored).
+    wocheneinkauf.web_dir: '%kernel.project_dir%/app/web'
+    # Protects the migration endpoint (WOCHENEINKAUF_SETUP_TOKEN). An empty
+    # or missing variable yields an empty token, which switches the endpoint
+    # off.
+    wocheneinkauf.setup_token: '%env(string:default::WOCHENEINKAUF_SETUP_TOKEN)%'
+    # Refuse API requests while a migration is pending.
+    wocheneinkauf.schema_gate: true
 
 services:
     # default configuration for services in *this* file
@@ -48,3 +56,9 @@ services:
         public: true
     App\Setup\MigrationService:
         factory: [App\Setup\MigrationService, 'forConnection']
+
+# Tests create their schema with tests/Support/schema.sql and have no tracking
+# table, so the gate would refuse every request.
+when@test:
+    parameters:
+        wocheneinkauf.schema_gate: false
