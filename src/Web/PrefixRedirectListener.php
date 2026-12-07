@@ -32,7 +32,7 @@ final readonly class PrefixRedirectListener
         $prefix = $this->settings->apiPrefix;
         $request = $event->getRequest();
 
-        if ('' === $prefix || ! $event->isMainRequest() || $prefix !== $request->getPathInfo()) {
+        if ('' === $prefix || ! $event->isMainRequest() || $prefix !== rawurldecode($request->getPathInfo())) {
             return;
         }
 

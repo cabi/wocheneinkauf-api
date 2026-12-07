@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http;
 
-use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Routing\Route;
+use Symfony\Component\Routing\RouterInterface;
 
 /**
  * The first route a request path fits, whatever the request method is.
@@ -23,6 +23,9 @@ final readonly class MatchingRoute
 
     public function first(string $path): ?Route
     {
+        // Starlette matches the decoded path (scope["path"]), as the Symfony router does.
+        $path = rawurldecode($path);
+
         foreach ($this->router->getRouteCollection()->all() as $route) {
             if (1 === preg_match($route->compile()->getRegex(), $path)) {
                 return $route;

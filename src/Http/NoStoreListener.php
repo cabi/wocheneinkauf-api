@@ -43,7 +43,8 @@ final readonly class NoStoreListener
             return true;
         }
 
-        $path = $request->getPathInfo();
+        // The Python middleware reads the decoded path (request.url.path), e.g. /items%2F1 is /items/1.
+        $path = rawurldecode($request->getPathInfo());
         $prefix = $this->settings->apiPrefix;
         if ($prefix !== '' && str_starts_with($path, $prefix)) {
             $path = substr($path, \strlen($prefix));

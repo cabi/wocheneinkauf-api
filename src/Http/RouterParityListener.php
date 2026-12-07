@@ -14,12 +14,14 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * Answers two kinds of requests as the Python API does, because its routes
  * differ from the PHP ones:
  *
- * - HEAD: no route of app/main.py lists it, so a HEAD request gets 405 with
- *   the methods of the first route the path fits. The Symfony router would
- *   answer it like a GET without a body.
- * - A path with a trailing slash: the catch-all route of app/webclient.py
- *   takes it and answers 404 "Not Found". The Symfony router answers with a
- *   redirect to the path without the slash instead.
+ * - HEAD: no route of app/main.py and app/webclient.py lists HEAD, so a HEAD
+ *   request gets 405 with the methods of the first route the path fits. The
+ *   Symfony router would answer it like a GET without a body.
+ * - A path with a trailing slash that is a route without it, such as
+ *   "/healthz/": the Symfony router wants to redirect to that route, while the
+ *   catch-all route of app/webclient.py takes the path and answers 404 to GET
+ *   and 405 with GET to every other method. Every other trailing-slash path
+ *   reaches the catch-all route here too and needs no rule.
  */
 #[AsEventListener(event: KernelEvents::REQUEST, priority: 30)]
 final readonly class RouterParityListener
@@ -38,22 +40,19 @@ final readonly class RouterParityListener
         }
 
         $request = $event->getRequest();
-        $redirects = self::REDIRECT_CONTROLLER === $request->attributes->get('_controller');
-        $path = $request->getPathInfo();
-        if ($redirects) {
-            $path = rtrim($path, '/');
-            $path = '' === $path ? '/' : $path;
+        if (self::REDIRECT_CONTROLLER === $request->attributes->get('_controller')) {
+            if (! $request->isMethod('GET')) {
+                throw new MethodNotAllowedHttpException(['GET'], 'Method Not Allowed');
+            }
+
+            throw new NotFoundHttpException('Not Found');
         }
 
         if ($request->isMethod('HEAD')) {
-            $methods = $this->routes->first($path)?->getMethods() ?? [];
+            $methods = $this->routes->first($request->getPathInfo())?->getMethods() ?? [];
             if ($methods !== [] && ! \in_array('HEAD', $methods, true)) {
                 throw new MethodNotAllowedHttpException($methods, 'Method Not Allowed');
             }
-        }
-
-        if ($redirects) {
-            throw new NotFoundHttpException('Not Found');
         }
     }
 }

@@ -9,8 +9,9 @@ use App\Tests\ApiTestCase;
  * the Symfony ones:
  *
  * - F001: a path with a trailing slash hits the catch-all route of
- *   app/webclient.py:46 and answers 404 "Not Found" (the middleware at
- *   webclient.py:62 adds no-store for the private sections only).
+ *   app/webclient.py:46 and answers 404 "Not Found" to GET and 405 Allow GET
+ *   to every other method (the middleware at webclient.py:62 adds no-store for
+ *   the private sections only, on the decoded path).
  * - F005: no Python route lists HEAD, so a HEAD request gets 405 with the
  *   methods of the first route the path fits (Starlette answers 405 with the
  *   methods of the first partial match). The same methods name the Allow
@@ -50,7 +51,7 @@ function expectHeadRejected(string $path, string $allow, ?string $cacheControl =
 describe('router parity', function (): void {
     describe('trailing slash (F001)', function (): void {
         it('extra: answers 404 Not Found without Cache-Control where the Python API has no no-store (webclient.py:46)', function (): void {
-            foreach (['/healthz/', '/privacy/', '/info/', '/words/', '/bundle/', '/docs.json/'] as $path) {
+            foreach (['/healthz/', '/privacy/', '/info/', '/words/', '/bundle/', '/docs.json/', '/healthz%2F'] as $path) {
                 expectCatchAllNotFound($path);
             }
         });
@@ -58,6 +59,18 @@ describe('router parity', function (): void {
         it('extra: answers 404 Not Found with Cache-Control no-store for the private sections (webclient.py:62)', function (): void {
             foreach (['/list/', '/events/', '/list/?x=1', '/images/abc.jpg/'] as $path) {
                 expectCatchAllNotFound($path);
+            }
+            // HEAD answers with an empty body, as to every request.
+            foreach ([
+                ['POST', '/healthz/', '{"detail":"Method Not Allowed"}'],
+                ['HEAD', '/items/', ''],
+                ['POST', '/lists/', '{"detail":"Method Not Allowed"}'],
+                ['PUT', '/healthz%2F', '{"detail":"Method Not Allowed"}'],
+            ] as [$method, $path, $body]) {
+                $response = ApiTestCase::request($method, $path);
+                expect($response->status)->toBe(405)
+                    ->and($response->headers['allow'] ?? null)->toBe('GET')
+                    ->and($response->raw)->toBe($body);
             }
         });
     });
@@ -95,6 +108,15 @@ describe('router parity', function (): void {
                 ->and($response->headers)->not->toHaveKey('allow');
         });
     });
+
+        it('extra: matches the decoded path, as Starlette does: an encoded character names the route of the decoded path', function (): void {
+            // /items%2F1 is /items/1 there, so the item route is named, not the web catch-all.
+            expectHeadRejected('/items%2F1', 'PATCH', 'no-store');
+
+            $item = ApiTestCase::request('PUT', '/items%2F1');
+            expect($item->status)->toBe(405)
+                ->and($item->headers['allow'] ?? null)->toBe('PATCH');
+        });
 
     describe('405 Allow (F005)', function (): void {
         it('extra: names the methods of the first route the path fits, not every route that fits', function (): void {
