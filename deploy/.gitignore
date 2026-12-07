@@ -1,0 +1,3 @@
+# The production configuration holds secrets.
+.env.production.local
+.env*.local

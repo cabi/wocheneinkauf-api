@@ -21,6 +21,7 @@ ddev exec npm ci --prefix web
 ddev composer test          # creates the test database, then runs Pest
 make test                    # same, via the Makefile
 make qa                      # tests + PHPStan + PHPMD
+make release                 # production release for the FTP upload, needs deploy/.env.production.local
 ```
 
 The site is served at <http://wocheneinkauf-api.ddev.site> (docroot `public/`).
@@ -28,7 +29,7 @@ The API and the web shell are mounted under `WOCHENEINKAUF_API_PREFIX` (default
 `/`): the shell answers at `{prefix}/` and the API routes under the same prefix.
 
 `make help` lists the host-side wrappers for the ddev commands (`start`,
-`stop`, `logs`, `ssh`, `test`, `phpstan`, `phpmd`, `qa`, `build`, ...).
+`stop`, `logs`, `ssh`, `test`, `phpstan`, `phpmd`, `qa`, `build`, `release`, `release-serve`, ...).
 
 ## Quality gates
 
@@ -111,4 +112,12 @@ Design, OpenAPI draft, C4 model and glossary live in [`docs/`](docs/README.md).
 
 ## Deployment
 
-To be written.
+The server is deployed over FTP, without SSH: `make release` assembles
+`var/release` with a production `vendor/` directory and the configuration from
+`deploy/.env.production.local` compiled into `.env.local.php`. The directory is
+uploaded as a whole to a shared hosting account (Apache or compatible with
+`.htaccess`, PHP 8.4, one MariaDB database). The database migrations run
+through `POST {prefix}/setup/migrate`, protected by `WOCHENEINKAUF_SETUP_TOKEN`.
+
+Requirements for the hoster, the upload order, the first setup, updates,
+rollback and logs are described in [`docs/08-deployment.md`](docs/08-deployment.md).

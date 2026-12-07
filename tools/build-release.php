@@ -1,0 +1,707 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use App\Config\ConfigurationException;
+use App\Config\SettingsFactory;
+use App\Privacy\PrivacyNotice;
+use Symfony\Component\Dotenv\Dotenv;
+use Symfony\Component\Dotenv\Exception\FormatException;
+
+/*
+ * Build a release directory for the FTP deployment (see docs/08-deployment.md).
+ *
+ * Usage, inside the ddev web container or through "make release":
+ *   php tools/build-release.php [--env-file=<file>] [--out=<dir>] [--build-web]
+ *
+ * Defaults: --env-file=deploy/.env.production.local --out=var/release
+ *
+ * Exit codes:
+ *   0  release built
+ *   1  build refused (missing input, invalid configuration) or failed
+ *
+ * The release is the application with a production vendor/ directory and
+ * .env.local.php compiled from the given env file. Nothing else is needed on
+ * the server, and no .env file is part of it.
+ */
+
+final class BuildRelease
+{
+    private const USAGE = <<<'TXT'
+        Build a release directory for the FTP deployment.
+
+        Usage:
+          php tools/build-release.php [options]   (inside ddev, or: make release)
+
+        Options:
+          --env-file=<file>  env file with the production configuration
+                             (default: deploy/.env.production.local; template:
+                             deploy/.env.production.local.example)
+          --out=<dir>        release directory, inside var/ (default: var/release)
+          --build-web        run the web client build (npm run build in web/) first
+          -h, --help         show this help
+
+        TXT;
+
+    private const DEFAULT_ENV_FILE = 'deploy/.env.production.local';
+    private const DEFAULT_OUT = 'var/release';
+
+    /**
+     * @param list<string> $args command line arguments without the script name
+     */
+    public static function main(array $args, string $root): int
+    {
+        if (version_compare(PHP_VERSION, '8.4.0', '<')) {
+            fwrite(STDERR, 'build-release: PHP 8.4 or newer is required, found '.PHP_VERSION.".\n");
+
+            return 1;
+        }
+        if (\in_array('--help', $args, true) || \in_array('-h', $args, true)) {
+            fwrite(STDOUT, self::USAGE);
+
+            return 0;
+        }
+
+        try {
+            $projectDir = realpath($root);
+            if ($projectDir === false) {
+                throw new BuildException("Cannot resolve the project directory $root.");
+            }
+            // Symfony Dotenv is needed to read the env file. It comes from the
+            // development vendor/ directory; the application classes are loaded
+            // from the release itself, see assemble().
+            if (!is_file($projectDir.'/vendor/autoload.php')) {
+                throw new BuildException('vendor/autoload.php is missing. Run "ddev composer install" first.');
+            }
+            require $projectDir.'/vendor/autoload.php';
+            $options = self::parseOptions($args);
+            $envFile = self::absolutePath($projectDir, $options->envFile);
+            $out = self::releaseDir($projectDir, $options->out);
+            self::prepare($projectDir, $envFile, $options->buildWeb);
+            try {
+                self::assemble($projectDir, $envFile, $out);
+            } catch (\Throwable $e) {
+                FileTools::removeTree($out.'-staging');
+
+                throw $e;
+            }
+        } catch (\Throwable $e) {
+            fwrite(STDERR, 'build-release: '.self::describe($e)."\n");
+
+            return 1;
+        }
+
+        return 0;
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    private static function parseOptions(array $args): BuildOptions
+    {
+        $values = ['--env-file' => self::DEFAULT_ENV_FILE, '--out' => self::DEFAULT_OUT];
+        $buildWeb = false;
+        for ($i = 0, $count = \count($args); $i < $count; ++$i) {
+            $arg = $args[$i];
+            if ($arg === '--build-web') {
+                $buildWeb = true;
+                continue;
+            }
+            $equals = strpos($arg, '=');
+            $name = $equals === false ? $arg : substr($arg, 0, $equals);
+            if (!isset($values[$name])) {
+                throw new BuildException("Unknown option \"$arg\". Run with --help for the usage.");
+            }
+            $value = $equals === false ? ($args[$i + 1] ?? null) : substr($arg, $equals + 1);
+            if ($value === null || $value === '') {
+                throw new BuildException("Option \"$name\" needs a value.");
+            }
+            if ($equals === false) {
+                ++$i;
+            }
+            $values[$name] = $value;
+        }
+
+        return new BuildOptions($values['--env-file'], $values['--out'], $buildWeb);
+    }
+
+    /** A path as given on the command line: absolute, or relative to the project directory. */
+    private static function absolutePath(string $projectDir, string $path): string
+    {
+        return str_starts_with($path, '/') ? $path : $projectDir.'/'.$path;
+    }
+
+    /**
+     * The release directory. It must sit inside var/, so that replacing it can
+     * never touch a source tree.
+     */
+    private static function releaseDir(string $projectDir, string $out): string
+    {
+        $out = rtrim(self::absolutePath($projectDir, $out), '/');
+        $varDir = $projectDir.'/var';
+        FileTools::mkdir($varDir);
+        $parent = realpath(dirname($out));
+        if ($parent === false || !str_starts_with($parent.'/', $varDir.'/')) {
+            throw new BuildException("The release directory must be inside var/, got \"$out\".");
+        }
+
+        return $out;
+    }
+
+    /** Checks everything that must be in place before the release is assembled. */
+    private static function prepare(string $projectDir, string $envFile, bool $buildWeb): void
+    {
+        self::assertReadableFile($envFile, 'Configuration file. Copy deploy/.env.production.local.example to deploy/.env.production.local and fill it in.');
+        self::assertReadableFile($projectDir.'/composer.json', 'composer.json');
+        self::assertReadableFile($projectDir.'/composer.lock', 'composer.lock');
+        self::assertExecutable('composer', 'Composer is part of the ddev web container: run "make release" or "ddev exec php tools/build-release.php".');
+        self::ensureWebClient($projectDir, $buildWeb);
+    }
+
+    private static function assertReadableFile(string $path, string $what): void
+    {
+        if (!is_file($path) || !is_readable($path)) {
+            throw new BuildException("Cannot read $path. $what");
+        }
+    }
+
+    private static function assertExecutable(string $name, string $hint): void
+    {
+        $path = getenv('PATH');
+        foreach (explode(PATH_SEPARATOR, $path === false ? '' : $path) as $dir) {
+            if (is_executable(rtrim($dir, '/').'/'.$name)) {
+                return;
+            }
+        }
+
+        throw new BuildException("$name was not found in PATH. $hint");
+    }
+
+    /** The web shell is part of the release, so app/web/ must be built. */
+    private static function ensureWebClient(string $projectDir, bool $build): void
+    {
+        $index = $projectDir.'/app/web/index.html';
+        if (! $build && is_file($index)) {
+            return;
+        }
+        if (! $build) {
+            throw new BuildException('app/web/index.html is missing. Build the web client with "ddev exec npm --prefix web run build" or pass --build-web.');
+        }
+        if (!is_dir($projectDir.'/web/node_modules')) {
+            throw new BuildException('web/node_modules is missing. Run "ddev exec npm ci --prefix web" first.');
+        }
+        self::assertExecutable('npm', 'npm is part of the ddev web container (nodejs_version in .ddev/config.yaml).');
+        fwrite(STDOUT, "Building the web client...\n");
+        FileTools::run(['npm', '--prefix', 'web', 'run', 'build'], $projectDir);
+        if (!is_file($index)) {
+            throw new BuildException('The web build finished without creating app/web/index.html.');
+        }
+    }
+
+    private static function assemble(string $projectDir, string $envFile, string $out): void
+    {
+        $staging = $out.'-staging';
+        FileTools::removeTree($staging);
+        $env = EnvFile::read($envFile, $projectDir);
+        ReleaseTree::installDependencies($projectDir, $staging);
+        // Composer prepends the autoloader it registers, so the application
+        // classes now come from the release, not from the development copy.
+        require $staging.'/vendor/autoload.php';
+
+        $env->validate($staging);
+        ReleaseTree::copyApplication($projectDir, $staging);
+        FileTools::writeFile($staging.'/.env.local.php', $env->toPhp());
+        $release = ReleaseTree::writeReleaseFile($staging.'/RELEASE', $projectDir, $env->path);
+        foreach (['var/cache', 'var/log', 'var/images'] as $dir) {
+            FileTools::mkdir($staging.'/'.$dir);
+        }
+
+        $scan = ReleaseTree::scan($staging);
+        if ($scan['forbidden'] !== []) {
+            throw new BuildException("Unexpected files in the release:\n  ".implode("\n  ", $scan['forbidden']));
+        }
+        FileTools::removeTree($out);
+        if (!rename($staging, $out)) {
+            throw new BuildException("Cannot move $staging to $out.");
+        }
+
+        $text = sprintf(
+            "Release built: %s\n  %s files, %.1f MB\n  %s\n  Next: upload the contents to the server, see docs/08-deployment.md.\n",
+            FileTools::displayPath($projectDir, $out),
+            number_format($scan['files']),
+            $scan['bytes'] / 1024 / 1024,
+            str_replace("\n", "\n  ", trim($release)),
+        );
+        fwrite(STDOUT, $text);
+    }
+
+    private static function describe(\Throwable $e): string
+    {
+        return $e instanceof BuildException ? $e->getMessage() : $e::class.': '.$e->getMessage();
+    }
+}
+
+/** The production configuration: the env file that becomes .env.local.php on the server. */
+final readonly class EnvFile
+{
+    /** Variables the compiled container reads on every request. They may be empty. */
+    private const REQUIRED_KEYS = ['TRUSTED_PROXIES', 'WOCHENEINKAUF_API_PREFIX', 'WOCHENEINKAUF_SETUP_TOKEN'];
+
+    /**
+     * @param array<string, string> $variables
+     */
+    public function __construct(
+        public string $path,
+        public array $variables,
+    ) {
+    }
+
+    /** Parses KEY=VALUE lines with the rules of Symfony Dotenv, the same rules that apply to a .env file. */
+    public static function read(string $path, string $projectDir): self
+    {
+        $contents = file_get_contents($path);
+        if ($contents === false) {
+            throw new BuildException("Cannot read $path.");
+        }
+        $shownPath = FileTools::displayPath($projectDir, $path);
+        $variables = [];
+        try {
+            foreach ((new Dotenv())->parse($contents, $shownPath) as $name => $value) {
+                if (!\is_string($name) || !\is_string($value)) {
+                    throw new BuildException("Cannot parse $shownPath: a line does not have the form KEY=VALUE.");
+                }
+                $variables[$name] = $value;
+            }
+        } catch (FormatException $e) {
+            // The first line of the message names the problem and the line. The
+            // lines after it quote the file, and the file holds secrets.
+            throw new BuildException('Syntax error in the env file: '.explode("\n", $e->getMessage(), 2)[0]);
+        }
+
+        return new self($shownPath, $variables);
+    }
+
+    /**
+     * Applies the checks the kernel applies when it boots, so that a release
+     * that cannot start is never built. Needs the autoloader of the release.
+     */
+    public function validate(string $projectDir): void
+    {
+        $problems = self::findProblems($this->variables);
+        if ($problems !== []) {
+            throw new BuildException("The configuration would make the application refuse to start:\n  - ".implode("\n  - ", $problems));
+        }
+        $env = self::expandProjectDir($this->variables, $projectDir);
+        try {
+            $settings = SettingsFactory::load($env);
+            PrivacyNotice::load($settings);
+        } catch (ConfigurationException $e) {
+            throw new BuildException('The configuration would make the kernel throw ConfigurationException on boot: '.$e->getMessage());
+        }
+        self::assertImagesDirOutsidePublic($settings->imagesDir, $projectDir);
+        if (trim($this->variables['WOCHENEINKAUF_SETUP_TOKEN'] ?? '') === '') {
+            fwrite(STDOUT, "Note: WOCHENEINKAUF_SETUP_TOKEN is empty, so POST /setup/migrate is disabled in this release.\n");
+        }
+    }
+
+    /** The content of .env.local.php: every variable of the env file as a PHP literal. */
+    public function toPhp(): string
+    {
+        $lines = [
+            '<?php',
+            '',
+            '// Generated by tools/build-release.php from '.basename($this->path).'. Change that file and build again.',
+            '',
+            'return [',
+        ];
+        foreach ($this->variables as $name => $value) {
+            $lines[] = '    '.var_export($name, true).' => '.var_export($value, true).',';
+        }
+        $lines[] = '];';
+
+        return implode("\n", $lines)."\n";
+    }
+
+    /**
+     * Problems the build can name before the application classes are loaded.
+     *
+     * @param array<string, string> $env
+     * @return list<string>
+     */
+    private static function findProblems(array $env): array
+    {
+        $problems = [];
+        if (($env['APP_ENV'] ?? '') !== 'prod') {
+            $problems[] = 'APP_ENV must be prod.';
+        }
+        if (($env['APP_DEBUG'] ?? '') !== '0') {
+            $problems[] = 'APP_DEBUG must be 0.';
+        }
+        if (trim($env['APP_SECRET'] ?? '') === '') {
+            $problems[] = 'APP_SECRET is empty. Generate a random string of at least 32 characters.';
+        }
+        $database = self::checkDatabaseUrl($env['DATABASE_URL'] ?? '');
+        if ($database !== null) {
+            $problems[] = $database;
+        }
+        $defaultUri = self::checkHttpUrl($env['DEFAULT_URI'] ?? '', 'DEFAULT_URI');
+        if ($defaultUri !== null) {
+            $problems[] = $defaultUri;
+        }
+
+        return [...$problems, ...self::findMissingKeys($env), ...self::findPlaceholders($env)];
+    }
+
+    /**
+     * @param array<string, string> $env
+     * @return list<string>
+     */
+    private static function findMissingKeys(array $env): array
+    {
+        $missing = [];
+        foreach (self::REQUIRED_KEYS as $key) {
+            if (!array_key_exists($key, $env)) {
+                $missing[] = "$key is missing. Set it in the env file as the template shows it; an empty value is allowed.";
+            }
+        }
+
+        return $missing;
+    }
+
+    /**
+     * The example file marks values to replace with brackets, as in
+     * [password]. A bracket in a value means that the file was not filled in.
+     *
+     * @param array<string, string> $env
+     * @return list<string>
+     */
+    private static function findPlaceholders(array $env): array
+    {
+        $left = [];
+        foreach ($env as $key => $value) {
+            if (!\in_array($key, ['WOCHENEINKAUF_OPERATOR', 'WOCHENEINKAUF_CONTACT'], true) && preg_match('/\[[^\]]*\]/', $value) === 1) {
+                $left[] = "$key still contains a placeholder in brackets: $value";
+            }
+        }
+
+        return $left;
+    }
+
+    private static function checkDatabaseUrl(string $url): ?string
+    {
+        $parts = parse_url($url);
+        if (!\in_array($parts['scheme'] ?? null, ['mysql', 'mariadb'], true)) {
+            return 'DATABASE_URL must start with mysql:// or mariadb://.';
+        }
+        if (($parts['host'] ?? '') === '' || ($parts['user'] ?? '') === '' || ltrim($parts['path'] ?? '', '/') === '') {
+            return 'DATABASE_URL needs a user, a host and a database name, e.g. mysql://user:password@localhost:3306/dbname.';
+        }
+        $query = [];
+        parse_str($parts['query'] ?? '', $query);
+        if (!\is_string($query['serverVersion'] ?? null) || $query['serverVersion'] === '') {
+            return 'DATABASE_URL needs the serverVersion parameter with the hoster\'s MariaDB or MySQL version, e.g. ?serverVersion=10.11.19-MariaDB&charset=utf8mb4.';
+        }
+        if (($query['charset'] ?? null) !== 'utf8mb4') {
+            return 'DATABASE_URL needs the parameter charset=utf8mb4.';
+        }
+
+        return null;
+    }
+
+    private static function checkHttpUrl(string $url, string $name): ?string
+    {
+        $parts = parse_url($url);
+        if (!\in_array($parts['scheme'] ?? null, ['http', 'https'], true) || ($parts['host'] ?? '') === '') {
+            return "$name must be an http(s) URL, e.g. https://example.org.";
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, string> $env
+     * @return array<string, string>
+     */
+    private static function expandProjectDir(array $env, string $projectDir): array
+    {
+        return array_map(static fn (string $value): string => str_replace('%kernel.project_dir%', $projectDir, $value), $env);
+    }
+
+    private static function assertImagesDirOutsidePublic(string $imagesDir, string $projectDir): void
+    {
+        if (!str_starts_with($imagesDir, '/')) {
+            throw new BuildException("WOCHENEINKAUF_IMAGES must be an absolute path or start with %kernel.project_dir%, got \"$imagesDir\".");
+        }
+        if (str_starts_with(self::normalizePath($imagesDir).'/', self::normalizePath($projectDir.'/public').'/')) {
+            throw new BuildException('WOCHENEINKAUF_IMAGES points into the document root (public/), so uploaded photos would be downloadable. Move it outside public/, e.g. %kernel.project_dir%/var/images.');
+        }
+    }
+
+    /** Resolves "." and ".." segments of an absolute path. */
+    private static function normalizePath(string $path): string
+    {
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..' && $segments !== []) {
+                array_pop($segments);
+                continue;
+            }
+            $segments[] = $segment;
+        }
+
+        return '/'.implode('/', $segments);
+    }
+}
+
+/** The files of the release directory: vendor/, the application files and the final scan. */
+final class ReleaseTree
+{
+    private const COMPOSER_INSTALL = [
+        'composer', 'install', '--no-dev', '--prefer-dist', '--optimize-autoloader',
+        '--classmap-authoritative', '--no-scripts', '--no-interaction', '--no-progress',
+    ];
+
+    /**
+     * Installs the production vendor/ directory in a temporary copy of
+     * composer.json, composer.lock and src/, so the development vendor/ stays
+     * untouched. The copy becomes the release root.
+     */
+    public static function installDependencies(string $projectDir, string $staging): void
+    {
+        $composerDir = $staging.'/composer';
+        FileTools::mkdir($composerDir);
+        FileTools::copyFile($projectDir.'/composer.json', $composerDir.'/composer.json');
+        FileTools::copyFile($projectDir.'/composer.lock', $composerDir.'/composer.lock');
+        FileTools::copyTree($projectDir.'/src', $composerDir.'/src');
+
+        fwrite(STDOUT, "Installing production dependencies...\n");
+        FileTools::run(self::COMPOSER_INSTALL, $composerDir);
+
+        foreach (['vendor', 'src', 'composer.json', 'composer.lock'] as $entry) {
+            if (!rename($composerDir.'/'.$entry, $staging.'/'.$entry)) {
+                throw new BuildException("Cannot move $entry into the release.");
+            }
+        }
+        FileTools::removeTree($composerDir);
+    }
+
+    public static function copyApplication(string $projectDir, string $staging): void
+    {
+        FileTools::copyFile($projectDir.'/LICENSE', $staging.'/LICENSE');
+        FileTools::copyFile($projectDir.'/bin/console', $staging.'/bin/console');
+        FileTools::copyTree($projectDir.'/public', $staging.'/public', ['bundles']);
+        // reference.php and schema.json describe the config options for humans and editors.
+        FileTools::copyTree($projectDir.'/config', $staging.'/config', ['reference.php', 'schema.json']);
+        FileTools::copyTree($projectDir.'/app/web', $staging.'/app/web');
+        if (is_dir($projectDir.'/translations')) {
+            FileTools::copyTree($projectDir.'/translations', $staging.'/translations');
+        }
+    }
+
+    /** Writes the RELEASE file and returns its text. */
+    public static function writeReleaseFile(string $file, string $projectDir, string $envFile): string
+    {
+        $status = FileTools::git('status --porcelain', $projectDir);
+        $text = sprintf(
+            "Wocheneinkauf server release\nbuilt: %s\ncommit: %s\ntree: %s\nenv: %s\n",
+            date('c'),
+            FileTools::git('rev-parse --short HEAD', $projectDir) ?? 'unknown',
+            $status === null ? 'unknown' : ($status === '' ? 'clean' : 'dirty (uncommitted changes)'),
+            $envFile,
+        );
+        FileTools::writeFile($file, $text);
+
+        return $text;
+    }
+
+    /**
+     * Counts the files and looks for files that must not be shipped.
+     *
+     * @return array{files: int, bytes: int, forbidden: list<string>}
+     */
+    public static function scan(string $dir): array
+    {
+        $result = ['files' => 0, 'bytes' => 0, 'forbidden' => []];
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $file) {
+            if (! $file instanceof SplFileInfo || ! $file->isFile()) {
+                continue;
+            }
+            $relative = substr($file->getPathname(), strlen($dir) + 1);
+            ++$result['files'];
+            $result['bytes'] += (int) $file->getSize();
+            if (self::isForbidden($relative)) {
+                $result['forbidden'][] = $relative;
+            }
+        }
+
+        return $result;
+    }
+
+    private static function isForbidden(string $relative): bool
+    {
+        $segments = explode('/', $relative);
+        $name = $segments[\count($segments) - 1];
+        if (\in_array($segments[0], ['.ddev', '.git', '.pi', 'node_modules', 'tests'], true)) {
+            return true;
+        }
+        if ($segments[0] === 'var' && ($segments[1] ?? null) === 'cache') {
+            return true;
+        }
+        if (str_starts_with($name, '.env') && $name !== '.env.local.php') {
+            return true;
+        }
+        // Packages in vendor/ ship their own .gitignore and .gitattributes files.
+        if ($segments[0] !== 'vendor' && str_starts_with($name, '.git')) {
+            return true;
+        }
+
+        return str_starts_with($name, 'phpstan') || str_starts_with($name, 'phpmd');
+    }
+
+}
+
+/** Files, directories and external commands of the build. */
+final class FileTools
+{
+    public static function writeFile(string $file, string $text): void
+    {
+        if (false === file_put_contents($file, $text)) {
+            throw new BuildException("Cannot write $file.");
+        }
+    }
+
+    public static function copyFile(string $from, string $to): void
+    {
+        self::mkdir(dirname($to));
+        if (!copy($from, $to)) {
+            throw new BuildException("Cannot copy $from to $to.");
+        }
+    }
+
+    /**
+     * Copies a directory tree. Dotfiles except .htaccess are skipped, as are
+     * the given top-level entries.
+     *
+     * @param list<string> $skip
+     */
+    public static function copyTree(string $from, string $to, array $skip = []): void
+    {
+        $entries = scandir($from);
+        if ($entries === false) {
+            throw new BuildException("Cannot read $from.");
+        }
+        self::mkdir($to);
+        foreach ($entries as $entry) {
+            if ($entry === '.' || $entry === '..' || \in_array($entry, $skip, true)) {
+                continue;
+            }
+            if (str_starts_with($entry, '.') && $entry !== '.htaccess') {
+                continue;
+            }
+            if (is_dir($from.'/'.$entry)) {
+                self::copyTree($from.'/'.$entry, $to.'/'.$entry);
+                continue;
+            }
+            self::copyFile($from.'/'.$entry, $to.'/'.$entry);
+        }
+    }
+
+    public static function removeTree(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            if (!unlink($path)) {
+                throw new BuildException("Cannot delete $path.");
+            }
+
+            return;
+        }
+        if (!is_dir($path)) {
+            return;
+        }
+        $entries = scandir($path);
+        if ($entries === false) {
+            throw new BuildException("Cannot read $path.");
+        }
+        foreach ($entries as $entry) {
+            if ($entry !== '.' && $entry !== '..') {
+                self::removeTree($path.'/'.$entry);
+            }
+        }
+        if (!rmdir($path)) {
+            throw new BuildException("Cannot delete $path.");
+        }
+    }
+
+    public static function mkdir(string $dir): void
+    {
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new BuildException("Cannot create directory $dir.");
+        }
+    }
+
+    /**
+     * Runs a command in the given directory with the output of this process.
+     * The command is an array, so no shell is involved.
+     *
+     * @param list<string> $command
+     */
+    public static function run(array $command, string $cwd): void
+    {
+        $pipes = [];
+        $process = proc_open($command, [1 => ['file', 'php://stdout', 'w'], 2 => ['file', 'php://stderr', 'w']], $pipes, $cwd, self::childEnvironment());
+        if (!is_resource($process)) {
+            throw new BuildException('Cannot start '.implode(' ', $command).'.');
+        }
+        $exitCode = proc_close($process);
+        if ($exitCode !== 0) {
+            throw new BuildException(sprintf('%s failed with exit code %d.', implode(' ', $command), $exitCode));
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function childEnvironment(): array
+    {
+        // ddev exec runs as root, and Composer asks for confirmation before it runs as root.
+        return array_merge(getenv(), ['COMPOSER_ALLOW_SUPERUSER' => '1']);
+    }
+
+    /** The trimmed output of a git command, or null when git is not available or fails. */
+    public static function git(string $arguments, string $projectDir): ?string
+    {
+        $lines = [];
+        $exitCode = 0;
+        exec('git -C '.escapeshellarg($projectDir).' '.$arguments.' 2>/dev/null', $lines, $exitCode);
+
+        return $exitCode === 0 ? trim(implode("\n", $lines)) : null;
+    }
+
+    /** A path relative to the project directory when it lies inside it. */
+    public static function displayPath(string $projectDir, string $path): string
+    {
+        return str_starts_with($path, $projectDir.'/') ? substr($path, strlen($projectDir) + 1) : $path;
+    }
+}
+
+/** A condition the build refuses: the message says what to change. */
+final class BuildException extends \RuntimeException
+{
+}
+
+final readonly class BuildOptions
+{
+    public function __construct(
+        public string $envFile,
+        public string $out,
+        public bool $buildWeb,
+    ) {
+    }
+}
+
+exit(BuildRelease::main(array_slice($argv, 1), dirname(__DIR__)));

@@ -7,7 +7,7 @@ SOURCE ?= ../wocheneinkauf-api-docker
 
 .DEFAULT_GOAL := help
 
-.PHONY: help start stop restart logs ssh test test-prepare phpstan phpmd qa coverage build install
+.PHONY: help start stop restart logs ssh test test-prepare phpstan phpmd qa coverage build release release-serve install
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -57,3 +57,9 @@ coverage: ## Map the Pest cases to the pytest functions (needs SOURCE=<python ch
 	fi
 build: ## Build the web client into app/web
 	$(DDEV) exec npm run build --prefix web
+
+release: ## Build the release for the FTP upload into var/release (docs/08-deployment.md)
+	$(DDEV) exec php tools/build-release.php
+
+release-serve: ## Serve var/release/public inside the container at http://127.0.0.1:8094
+	$(DDEV) exec "php -S 127.0.0.1:8094 -t var/release/public"
