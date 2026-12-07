@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import { Resvg } from "@resvg/resvg-js";
 import { transformWithEsbuild } from "vite";
 const out = new URL("../app/web/", import.meta.url);
-await mkdir(new URL("icons/", out), { recursive: true });
+// Not "icons/": the Apache of Debian and Ubuntu ships a global `Alias /icons/`
+// that takes /icons/* away from the application, and a .htaccess cannot undo it.
+await mkdir(new URL("app-icons/", out), { recursive: true });
 const logo = await readFile(new URL("logo.svg", out));
 for (const size of [192, 512])
   await writeFile(
-    new URL(`icons/icon-${size}.png`, out),
+    new URL(`app-icons/icon-${size}.png`, out),
     new Resvg(logo, { fitTo: { mode: "width", value: size } }).render().asPng(),
   );
 await writeFile(
@@ -22,7 +24,7 @@ await writeFile(
     background_color: "#f3f7f3",
     theme_color: "#147d47",
     icons: [192, 512].map((size) => ({
-      src: `icons/icon-${size}.png`,
+      src: `app-icons/icon-${size}.png`,
       sizes: `${size}x${size}`,
       type: "image/png",
       purpose: "any",
