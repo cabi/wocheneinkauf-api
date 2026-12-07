@@ -10,7 +10,6 @@
         "ext-ctype": "*",
         "ext-iconv": "*",
         "doctrine/doctrine-migrations-bundle": "^4.0",
-        "doctrine/orm": "^3.8",
         "symfony/apache-pack": "^1.0",
         "symfony/clock": "8.2.*",
         "symfony/console": "8.2.*",
@@ -88,7 +87,7 @@
             "bin/console cache:warmup --env=dev",
             "vendor/bin/phpstan analyse"
         ],
-        "phpmd": "vendor/bin/phpmd analyze src tests --format text --ruleset phpmd.xml",
+        "phpmd": "vendor/bin/phpmd analyze src tests tools --format text --ruleset phpmd.xml",
         "qa": [
             "@test",
             "@phpstan",

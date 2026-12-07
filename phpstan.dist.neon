@@ -4,6 +4,7 @@ parameters:
     paths:
         - src
         - tests
+        - tools
 
     # phpstan-symfony inspects the compiled container, so `composer phpstan`
     # warms the cache before analysing. Without the file the extension silently
