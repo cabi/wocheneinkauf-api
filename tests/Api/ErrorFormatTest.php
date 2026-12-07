@@ -568,8 +568,9 @@ describe('error catalogue', function (): void {
         expect($missing->json)->toBe(['detail' => 'body.name: Field required'])
             ->and($missing->raw)->toBe('{"detail":"body.name: Field required"}');
 
-        // a wrong type is reported the same way: one string, never an array
-        $wrongType = ApiTestCase::request('POST', '/items', ['json' => ['text' => 123]]);
+        // a wrong type is reported the same way: one string, never an array. The list must
+        // be valid: FastAPI resolves the list dependency (404) before it validates the body.
+        $wrongType = ApiTestCase::request('POST', '/items', ['json' => ['text' => 123], 'headers' => ApiTestCase::h(ApiTestCase::createList())]);
         ApiTestCase::assertStatusCode($wrongType, 422);
         $detail = $wrongType->json['detail'] ?? null;
         ApiTestCase::assertIsString($detail);

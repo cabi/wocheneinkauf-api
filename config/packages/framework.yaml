@@ -3,6 +3,9 @@
 framework:
     secret: '%env(APP_SECRET)%'
 
+    # An empty TRUSTED_PROXIES (the default in .env) trusts no proxy, so REMOTE_ADDR names the client.
+    trusted_proxies: '%env(TRUSTED_PROXIES)%'
+
     # Note that the session will be started ONLY if you read or write from it.
     session:
         isolate_attributes: true

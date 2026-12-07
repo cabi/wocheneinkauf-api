@@ -57,6 +57,26 @@ services:
     App\Setup\MigrationService:
         factory: [App\Setup\MigrationService, 'forConnection']
 
+    # Rate limits keep their buckets in the rate_buckets table of the application
+    # database: one row per bucket. The migration creates the table; the pool
+    # must not create its own.
+    app.rate_limit.bucket_pool:
+        class: Symfony\Component\Cache\Adapter\DoctrineDbalAdapter
+        arguments:
+            $connOrDsn: '@doctrine.dbal.default_connection'
+            $options: { db_table: rate_buckets }
+
+    Symfony\Component\RateLimiter\Storage\StorageInterface:
+        class: Symfony\Component\RateLimiter\Storage\CacheStorage
+        arguments:
+            $pool: '@app.rate_limit.bucket_pool'
+
+    # The rate limit key of a client is a hash that depends on the secret.
+    # The rate limit key of a client is a hash of APP_SECRET and the IP key, so
+    # that no IP address is stored in the table.
+    App\RateLimit\ClientKeyHasher:
+        arguments:
+            $secret: '%kernel.secret%'
 # Tests create their schema with tests/Support/schema.sql and have no tracking
 # table, so the gate would refuse every request.
 when@test:

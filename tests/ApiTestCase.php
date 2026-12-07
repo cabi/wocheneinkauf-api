@@ -116,12 +116,15 @@ abstract class ApiTestCase extends WebTestCase
      * Performs one request and returns the decoded response. An empty
      * `json` array is sent as `{}` (an empty object), like the Python tests'
      * `json={}`; an empty PHP array would otherwise be encoded as `[]`.
-     *
+     * The `server` option holds raw server variables (for example REMOTE_ADDR);
+     * they win over the ones derived from `headers`.
+ *
      * @param array{
      *     json?: array<string, mixed>,
      *     raw?: string,
      *     query?: array<string, scalar|null>,
      *     headers?: array<string, string>,
+     *     server?: array<string, string>,
      * } $options
      */
     public static function request(string $method, string $uri, array $options = []): ApiResponse
@@ -136,7 +139,7 @@ abstract class ApiTestCase extends WebTestCase
         }
 
         $client = self::browser();
-        $server = self::serverFromHeaders($headers);
+        $server = array_merge(self::serverFromHeaders($headers), $options['server'] ?? []);
 
         if ($json !== null && $json !== []) {
             $client->jsonRequest($method, $uri, $json, $server);

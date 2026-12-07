@@ -1,0 +1,46 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http;
+
+use Symfony\Component\HttpFoundation\Request;
+
+/**
+ * The action a request was routed to, for the request listeners that look at
+ * the action's attributes and parameters. The router names the action in the
+ * `_controller` request attribute ("App\Controller\ListsController::getList").
+ *
+ * The listeners reflect on that name instead of asking the ControllerResolver
+ * for the controller: the resolver instantiates a controller that is not a
+ * service without its dependencies, and a request listener must not do that
+ * before the controller runs.
+ */
+final class ControllerAction
+{
+    /** @var array<string, \ReflectionMethod|null> */
+    private static array $actions = [];
+
+    public static function forRequest(Request $request): ?\ReflectionMethod
+    {
+        $controller = $request->attributes->get('_controller');
+        if (!\is_string($controller)) {
+            return null;
+        }
+
+        return self::$actions[$controller] ??= self::reflect($controller);
+    }
+
+    private static function reflect(string $controller): ?\ReflectionMethod
+    {
+        if (!str_contains($controller, '::')) {
+            return null;
+        }
+
+        [$class, $method] = explode('::', $controller, 2);
+
+        return class_exists($class) && method_exists($class, $method)
+            ? new \ReflectionMethod($class, $method)
+            : null;
+    }
+}

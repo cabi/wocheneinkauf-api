@@ -7,6 +7,7 @@ namespace App\Store;
 use App\Config\Settings;
 use App\Exception\Conflict;
 use App\Exception\EmptyText;
+use App\Exception\ItemChanged;
 use App\Exception\ItemNotFound;
 use App\Exception\LabelRequired;
 use App\Exception\ListNotFound;
@@ -163,26 +164,27 @@ final class Store
      *
      * A text that is in the list as an open item is skipped and counted. A text that is
      * in the list as a done item revives that item: done off, with the new author, emoji
-     * and creation time.
+     * and creation time. Every created item gets $note; a revived item keeps its note
+     * when $note is null.
      *
      * @param list<TextEmoji> $parts
      *
      * @return array{list<Item>, int, int} the created items, the skipped parts and the revision
      */
-    public function addItems(int $listId, array $parts, ?string $author, int $now): array
+    public function addItems(int $listId, array $parts, ?string $author, int $now, ?string $note = null): array
     {
         if ($parts === []) {
             throw new EmptyText();
         }
 
-        return $this->writeList($listId, function () use ($listId, $parts, $author, $now): array {
+        return $this->writeList($listId, function () use ($listId, $parts, $author, $now, $note): array {
             $createdIds = [];
             $skipped = 0;
 
             foreach ($parts as [$text, $emoji]) {
                 $textKey = $this->textKey($text);
-                $id = $this->reviveDoneItem($listId, $textKey, $emoji, $author, $now)
-                    ?? $this->insertItem($listId, $text, $textKey, $emoji, $author, $now);
+                $id = $this->reviveDoneItem($listId, $textKey, $emoji, $author, $now, $note)
+                    ?? $this->insertItem($listId, $text, $textKey, $emoji, $author, $now, $note);
                 if ($id === null) {
                     ++$skipped;
 
@@ -200,22 +202,38 @@ final class Store
     }
 
     /**
-     * Changes the text, the done flag and/or the remembering of an item (Python's
-     * `update_item`). Null leaves a value as it is; persisting needs a photo item.
+     * Changes the text, the done flag, the note and/or the remembering of an item
+     * (Python's `update_item`). Null leaves a value as it is; a note counts as
+     * changed only when $noteGiven is true (null then clears it); persisting needs a
+     * photo item.
+     *
+     * $base is the item revision the client last saw; another value means the item
+     * changed in between (ItemChanged).
      *
      * @param TextEmoji|null $textEmoji
      *
      * @return Item
      */
-    public function updateItem(int $listId, int $itemId, ?array $textEmoji, ?bool $done, ?bool $persist = null, int $maxPersistent = 0): array
+    #[SuppressWarnings(BooleanArgumentFlag::class)]
+    public function updateItem(
+        int $listId,
+        int $itemId,
+        ?array $textEmoji,
+        ?bool $done,
+        ?bool $persist = null,
+        int $maxPersistent = 0,
+        ?string $note = null,
+        bool $noteGiven = false,
+        ?int $base = null,
+    ): array
     {
-        if ($textEmoji === null && $done === null && $persist === null) {
+        if ($textEmoji === null && $done === null && $persist === null && !$noteGiven) {
             throw new \ValueError('nothing to change');
         }
 
         return $this->writeList(
             $listId,
-            fn (): array => $this->changeItem($listId, $itemId, $textEmoji, $done, $persist, $maxPersistent),
+            fn (): array => $this->changeItem($listId, $itemId, $textEmoji, $done, $persist, $maxPersistent, $note, $noteGiven, $base),
         );
     }
 
@@ -226,19 +244,19 @@ final class Store
      *
      * @return Item
      */
-    private function changeItem(int $listId, int $itemId, ?array $textEmoji, ?bool $done, ?bool $persist, int $maxPersistent): array
+    private function changeItem(
+        int $listId,
+        int $itemId,
+        ?array $textEmoji,
+        ?bool $done,
+        ?bool $persist,
+        int $maxPersistent,
+        ?string $note,
+        bool $noteGiven,
+        ?int $base,
+    ): array
     {
-        $item = $this->row(
-            'SELECT i.text, i.emoji, i.photo_id, p.persistent FROM items i '
-            .'LEFT JOIN photos p ON p.id = i.photo_id WHERE i.id = ? AND i.list_id = ?',
-            [$itemId, $listId],
-        );
-        if ($item === false) {
-            throw new ItemNotFound();
-        }
-        if ($persist !== null && $item['photo_id'] === null) {
-            throw new NotAPhoto();
-        }
+        $item = $this->itemToChange($listId, $itemId, $persist, $base);
 
         $text = (string) $item['text'];
         $emoji = self::text($item['emoji']);
@@ -258,6 +276,10 @@ final class Store
             $sets[] = 'done = ?';
             $params[] = (int) $done;
         }
+        if ($noteGiven) {
+            $sets[] = 'note = ?';
+            $params[] = $note;
+        }
 
         if ($persist !== null) {
             $this->applyPersist($listId, (int) $item['photo_id'], $text, $emoji, (bool) $item['persistent'], $persist, $maxPersistent);
@@ -271,19 +293,79 @@ final class Store
     }
 
     /**
-     * Deletes an item (Python's `delete_item`). A photo left without items is marked
-     * orphaned, unless it is remembered.
+     * The item a change applies to, after the checks every change passes: the
+     * item belongs to the list, it still has the revision the client saw
+     * ($base), and it is a photo item when it is to be remembered.
+     *
+     * @return array<string, int|string|null>
      */
-    public function deleteItem(int $listId, int $itemId, int $now): int
+    private function itemToChange(int $listId, int $itemId, ?bool $persist, ?int $base): array
     {
-        return $this->writeList($listId, function () use ($listId, $itemId, $now): int {
-            $photoId = $this->scalar('SELECT photo_id FROM items WHERE id = ? AND list_id = ?', [$itemId, $listId]);
-            if ($photoId === false) {
+        $item = $this->row(
+            'SELECT i.text, i.emoji, i.photo_id, i.rev, p.persistent FROM items i '
+            .'LEFT JOIN photos p ON p.id = i.photo_id WHERE i.id = ? AND i.list_id = ?',
+            [$itemId, $listId],
+        );
+        if ($item === false) {
+            throw new ItemNotFound();
+        }
+        if ($base !== null && (int) $item['rev'] !== $base) {
+            throw new ItemChanged();
+        }
+        if ($persist !== null && $item['photo_id'] === null) {
+            throw new NotAPhoto();
+        }
+
+        return $item;
+    }
+
+    /**
+     * Deletes an item (Python's `delete_item`). A photo left without items is marked
+     * orphaned, unless it is remembered. $base is the item revision the client last
+     * saw; another value means the item changed in between (ItemChanged).
+     */
+    public function deleteItem(int $listId, int $itemId, int $now, ?int $base = null): int
+    {
+        return $this->writeList($listId, function () use ($listId, $itemId, $now, $base): int {
+            $item = $this->row('SELECT photo_id, rev FROM items WHERE id = ? AND list_id = ?', [$itemId, $listId]);
+            if ($item === false) {
                 throw new ItemNotFound();
+            }
+            if ($base !== null && (int) $item['rev'] !== $base) {
+                throw new ItemChanged();
             }
 
             $this->connection->executeStatement('DELETE FROM items WHERE id = ? AND list_id = ?', [$itemId, $listId]);
-            $this->orphanUnused([$photoId], $now);
+            $this->orphanUnused([$item['photo_id']], $now);
+
+            return $this->bump($listId);
+        });
+    }
+
+    /**
+     * Puts an item right after another one, or first (Python's `move_item`).
+     *
+     * Renumbers the whole list in one transaction: lists are short, and a concurrent
+     * move wins or loses as a whole.
+     */
+    public function moveItem(int $listId, int $itemId, ?int $afterId): int
+    {
+        return $this->writeList($listId, function () use ($listId, $itemId, $afterId): int {
+            $ids = [];
+            foreach ($this->rows('SELECT id FROM items WHERE list_id = ? ORDER BY position, id', [$listId]) as $row) {
+                $ids[] = (int) $row['id'];
+            }
+            if (!\in_array($itemId, $ids, true) || ($afterId !== null && !\in_array($afterId, $ids, true))) {
+                throw new ItemNotFound();
+            }
+
+            $ids = array_values(array_diff($ids, [$itemId]));
+            $index = $afterId === null ? 0 : (int) array_search($afterId, $ids, true) + 1;
+            array_splice($ids, $index, 0, [$itemId]);
+
+            foreach ($ids as $position => $id) {
+                $this->connection->executeStatement('UPDATE items SET position = ? WHERE id = ?', [$position, $id]);
+            }
 
             return $this->bump($listId);
         });
@@ -357,9 +439,9 @@ final class Store
      *
      * @return array{Item, int} the item and the revision
      */
-    public function addPhotoItem(int $listId, int $photoId, ?array $textEmoji, ?string $author, int $now, \Closure $resolve): array
+    public function addPhotoItem(int $listId, int $photoId, ?array $textEmoji, ?string $author, int $now, \Closure $resolve, ?string $note = null): array
     {
-        return $this->writeList($listId, function () use ($listId, $photoId, $textEmoji, $author, $now, $resolve): array {
+        return $this->writeList($listId, function () use ($listId, $photoId, $textEmoji, $author, $now, $resolve, $note): array {
             $label = $this->scalar('SELECT label FROM photos WHERE id = ? AND list_id = ?', [$photoId, $listId]);
             if ($label === false) {
                 throw new PhotoNotFound();
@@ -368,7 +450,7 @@ final class Store
             $this->connection->executeStatement('UPDATE photos SET orphaned_at = NULL WHERE id = ?', [$photoId]);
             $textEmoji ??= $label === null || $label === '' ? ['', null] : $resolve((string) $label);
             [$text, $emoji] = $textEmoji;
-            $itemId = $this->insertPhotoItem($listId, $photoId, $text, $emoji, $author, $now);
+            $itemId = $this->insertPhotoItem($listId, $photoId, $text, $emoji, $author, $now, $note);
             $revision = $this->bump($listId);
             $this->stamp($revision, [$itemId]);
 
@@ -663,9 +745,10 @@ final class Store
 
     /**
      * Turns the done item with the text back into an open one (Python's `add_items`
-     * revive), or returns null when the list has no such done item.
+     * revive), or returns null when the list has no such done item. A revived item
+     * keeps its note unless $note has a value.
      */
-    private function reviveDoneItem(int $listId, string $textKey, ?string $emoji, ?string $author, int $now): ?int
+    private function reviveDoneItem(int $listId, string $textKey, ?string $emoji, ?string $author, int $now, ?string $note): ?int
     {
         $id = $this->scalar('SELECT id FROM items WHERE list_id = ? AND text_key = ? AND done = 1 AND photo_id IS NULL', [$listId, $textKey]);
         if ($id === false) {
@@ -673,8 +756,8 @@ final class Store
         }
 
         $this->connection->executeStatement(
-            'UPDATE items SET done = 0, author = ?, created_at = ?, emoji = ? WHERE id = ?',
-            [$author, $now, $emoji, $id],
+            'UPDATE items SET done = 0, author = ?, created_at = ?, emoji = ?, note = COALESCE(?, note) WHERE id = ?',
+            [$author, $now, $emoji, $note, $id],
         );
 
         return (int) $id;
@@ -686,12 +769,12 @@ final class Store
      * for writers that do not hold the list lock (plan decision 6). InnoDB rolls back
      * only the failing statement, so the transaction goes on.
      */
-    private function insertItem(int $listId, string $text, string $textKey, ?string $emoji, ?string $author, int $now): ?int
+    private function insertItem(int $listId, string $text, string $textKey, ?string $emoji, ?string $author, int $now, ?string $note): ?int
     {
         try {
             $this->connection->executeStatement(
-                'INSERT INTO items (list_id, text, text_key, emoji, created_at, author, position) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [$listId, $text, $textKey, $emoji, $now, $author, $this->endPosition($listId)],
+                'INSERT INTO items (list_id, text, text_key, emoji, created_at, author, position, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [$listId, $text, $textKey, $emoji, $now, $author, $this->endPosition($listId), $note],
             );
         } catch (UniqueConstraintViolationException) {
             return null;
@@ -701,11 +784,11 @@ final class Store
     }
 
     /** Inserts an item that shows a photo (Python's `_insert_photo_item`); photo items are outside the unique index. */
-    private function insertPhotoItem(int $listId, int $photoId, string $text, ?string $emoji, ?string $author, int $now): int
+    private function insertPhotoItem(int $listId, int $photoId, string $text, ?string $emoji, ?string $author, int $now, ?string $note = null): int
     {
         $this->connection->executeStatement(
-            'INSERT INTO items (list_id, text, text_key, emoji, created_at, author, photo_id, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$listId, $text, $this->textKey($text), $emoji, $now, $author, $photoId, $this->endPosition($listId)],
+            'INSERT INTO items (list_id, text, text_key, emoji, created_at, author, photo_id, position, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$listId, $text, $this->textKey($text), $emoji, $now, $author, $photoId, $this->endPosition($listId), $note],
         );
 
         return (int) $this->connection->lastInsertId();
