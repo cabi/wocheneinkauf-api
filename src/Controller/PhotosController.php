@@ -6,6 +6,7 @@ namespace App\Controller;
 
 use App\Config\Settings;
 use App\Exception\ApiException;
+use App\Exception\LabelRequired;
 use App\Http\ApiResponse;
 use App\Http\Body\LabelBody;
 use App\Http\ListRequests;
@@ -58,7 +59,7 @@ final readonly class PhotosController
         $this->lists->checkLength($caption);
         $note = $this->lists->cleanNote($note);
         if ($persist && $caption === '') {
-            throw ApiException::labelRequired();
+            throw new LabelRequired();
         }
 
         $data = $this->readJpeg($request, Settings::MAX_IMAGE_BYTES);

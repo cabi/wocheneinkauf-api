@@ -18,6 +18,9 @@ parameters:
     wocheneinkauf.setup_token: '%env(string:default::WOCHENEINKAUF_SETUP_TOKEN)%'
     # Refuse API requests while a migration is pending.
     wocheneinkauf.schema_gate: true
+    # What the env processors of App\Config\Settings return for a variable that is unset or
+    # empty: SettingsFactory::load() reads an empty value as "not set" and applies the default.
+    wocheneinkauf.unset: ''
 
 services:
     # default configuration for services in *this* file
@@ -36,14 +39,43 @@ services:
     # add more service definitions when explicit configuration is needed
     # please note that last definitions always *replace* previous ones
 
+    # The environment of the settings, one binding per variable; SettingsFactory::load()
+    # applies the defaults and validates. Env placeholders are resolved when the service is
+    # created, so a test sees the values of ApiTestCase::withEnv().
     App\Config\Settings:
-        factory: [App\Config\SettingsFactory, 'fromEnvironment']
+        factory: [App\Config\SettingsFactory, 'load']
+        arguments:
+            $env:
+                WOCHENEINKAUF_IMAGES: '%env(default:wocheneinkauf.unset:resolve:WOCHENEINKAUF_IMAGES)%'
+                WOCHENEINKAUF_API_PREFIX: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_API_PREFIX)%'
+                WOCHENEINKAUF_API_URL: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_API_URL)%'
+                WOCHENEINKAUF_SHARE_URL: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_SHARE_URL)%'
+                WOCHENEINKAUF_LONG_POLL_SECONDS: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_LONG_POLL_SECONDS)%'
+                WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_CLEANUP_INTERVAL_MINUTES)%'
+                WOCHENEINKAUF_CLEANUP_EMPTY_DAYS: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_CLEANUP_EMPTY_DAYS)%'
+                WOCHENEINKAUF_CLEANUP_IDLE_DAYS: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_CLEANUP_IDLE_DAYS)%'
+                WOCHENEINKAUF_RATE_CREATE_PER_HOUR: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_RATE_CREATE_PER_HOUR)%'
+                WOCHENEINKAUF_RATE_CREATE_PER_DAY: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_RATE_CREATE_PER_DAY)%'
+                WOCHENEINKAUF_RATE_WRITES_PER_MINUTE: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_RATE_WRITES_PER_MINUTE)%'
+                WOCHENEINKAUF_RATE_PHOTOS_PER_HOUR: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_RATE_PHOTOS_PER_HOUR)%'
+                WOCHENEINKAUF_RATE_NOT_FOUND_PER_MINUTE: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_RATE_NOT_FOUND_PER_MINUTE)%'
+                WOCHENEINKAUF_RATE_BUNDLES_PER_HOUR: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_RATE_BUNDLES_PER_HOUR)%'
+                WOCHENEINKAUF_MAX_PERSISTENT_PHOTOS: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_MAX_PERSISTENT_PHOTOS)%'
+                WOCHENEINKAUF_PHOTO_GRACE_MINUTES: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_PHOTO_GRACE_MINUTES)%'
+                WOCHENEINKAUF_BUNDLE_DAYS: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_BUNDLE_DAYS)%'
+                WOCHENEINKAUF_PRIVACY: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_PRIVACY)%'
+                WOCHENEINKAUF_OPERATOR: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_OPERATOR)%'
+                WOCHENEINKAUF_CONTACT: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_CONTACT)%'
+                WOCHENEINKAUF_PRIVACY_FILE: '%env(default:wocheneinkauf.unset:WOCHENEINKAUF_PRIVACY_FILE)%'
+    # The kernel loads the notice at boot (App\Kernel::boot()), and a compiled container
+    # hands out public services only.
+    App\Privacy\PrivacyNoticeLoader:
+        public: true
 
-    # Resolving this service with the notice off is a wiring error: the privacy
-    # endpoints check Settings::$privacy and call PrivacyNotice::load() themselves.
-    # Tests read it from the container, so it is public.
+    # Tests read the rendered notice from the container (tests/Api/InfoTest.php). No service
+    # refers to this id, so the definition must stay public or the compiler removes it.
     App\Privacy\PrivacyNotice:
-        factory: [App\Privacy\PrivacyNotice, 'load']
+        factory: ['@App\Privacy\PrivacyNoticeLoader', 'load']
         public: true
 
     # Tests read the store from the container.
@@ -93,7 +125,6 @@ services:
         arguments:
             $pool: '@app.cleanup.schedule_pool'
 
-    # The rate limit key of a client is a hash that depends on the secret.
     # The rate limit key of a client is a hash of APP_SECRET and the IP key, so
     # that no IP address is stored in the table.
     App\RateLimit\ClientKeyHasher:

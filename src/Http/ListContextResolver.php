@@ -8,6 +8,7 @@ use App\Bundle\BundleCipher;
 use App\Codes\CodeGenerator;
 use App\Codes\CodeNormalizer;
 use App\Exception\ApiException;
+use App\Exception\ListNotFound;
 use App\RateLimit\RateLimitService;
 use App\Security\RequiresBundle;
 use App\Security\RequiresList;
@@ -53,12 +54,8 @@ final readonly class ListContextResolver
 
     public function __invoke(RequestEvent $event): void
     {
-        if (!$event->isMainRequest()) {
-            return;
-        }
-
         $request = $event->getRequest();
-        $action = ControllerAction::forRequest($request);
+        $action = ControllerAction::forMainRequest($event);
         if ($action === null) {
             return;
         }
@@ -68,52 +65,35 @@ final readonly class ListContextResolver
         }
 
         if ($action->getAttributes(RequiresWritableList::class) !== []) {
-            $list = $this->currentList($request, $this->header($request, 'X-Wocheneinkauf-List'));
+            $list = $this->knownList($request, $this->header($request, 'X-Wocheneinkauf-List'), new ListNotFound());
             $this->rates->hitWrites($list->id);
             $request->attributes->set('writable_list', $list);
         } elseif ($action->getAttributes(RequiresList::class) !== []) {
-            $request->attributes->set('current_list', $this->currentList($request, $this->header($request, 'X-Wocheneinkauf-List')));
+            $request->attributes->set('current_list', $this->knownList($request, $this->header($request, 'X-Wocheneinkauf-List'), new ListNotFound()));
         }
 
         if ($action->getAttributes(RequiresTargetList::class) !== []) {
-            $request->attributes->set('target_list', $this->targetList($request));
+            $list = $this->knownList($request, $this->header($request, 'X-Wocheneinkauf-Target-List'), ApiException::transferTargetNotFound());
+            $this->rates->hitWrites($list->id);
+            $request->attributes->set('target_list', $list);
         }
     }
 
     /**
-     * The list of a list code in any of its forms (Python's `current_list`).
-     * An unknown code counts in the not_found bucket and answers 404.
+     * The list of a list code in any of its forms, with its last access
+     * recorded. An unknown code counts in the not_found bucket and answers
+     * with the given error.
      */
-    private function currentList(Request $request, ?string $code): ListRow
+    private function knownList(Request $request, ?string $code, ApiException $notFound): ListRow
     {
         $list = $this->findList($code);
         if ($list === null) {
             $this->rates->hitNotFound($request);
 
-            throw ApiException::listNotFound();
+            throw $notFound;
         }
 
         $this->store->touch($list->id, $this->clock->now()->getTimestamp());
-
-        return $list;
-    }
-
-    /**
-     * The list of the X-Wocheneinkauf-Target-List header, as a list one may
-     * write to (Python's `target_list`): the not_found bucket counts an
-     * unknown target, the writes bucket counts the target list.
-     */
-    private function targetList(Request $request): ListRow
-    {
-        $list = $this->findList($this->header($request, 'X-Wocheneinkauf-Target-List'));
-        if ($list === null) {
-            $this->rates->hitNotFound($request);
-
-            throw ApiException::transferTargetNotFound();
-        }
-
-        $this->store->touch($list->id, $this->clock->now()->getTimestamp());
-        $this->rates->hitWrites($list->id);
 
         return $list;
     }

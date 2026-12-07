@@ -88,7 +88,6 @@ final readonly class ApiErrorListener
         };
     }
 
-    /** Logs the unknown error and answers a body without a stack trace. */
     /**
      * Logs the unknown error and answers a body without a stack trace.
      *

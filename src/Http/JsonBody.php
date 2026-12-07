@@ -15,6 +15,10 @@ use Symfony\Component\HttpFoundation\Request;
  * JsonSyntaxListener and JsonBodyListener find the parameter of a JsonBody
  * subclass of an action here. JsonBodyListener decodes the body and stores the
  * object in the request attribute of that parameter's name.
+ *
+ * The field validators take the location of the field for the error message:
+ * "body" for a field of the body itself, or the path of a nested model, such as
+ * "body.expected" for the snapshot of a transfer (TransferSnapshot).
  */
 abstract readonly class JsonBody
 {
@@ -67,24 +71,24 @@ abstract readonly class JsonBody
     /**
      * A string field the request must carry.
      *
-     * @param array<string, mixed> $json
+     * @param array<mixed, mixed> $json the decoded object that holds the field
      */
-    final protected static function requiredString(array $json, string $field): string
+    final public static function requiredString(array $json, string $field, string $location = 'body'): string
     {
         if (!\array_key_exists($field, $json)) {
-            throw new ValidationFailed("body.$field: Field required");
+            throw new ValidationFailed("$location.$field: Field required");
         }
 
-        return self::string($json, $field)
-            ?? throw new ValidationFailed("body.$field: Input should be a valid string");
+        return self::string($json, $field, $location)
+            ?? throw new ValidationFailed("$location.$field: Input should be a valid string");
     }
 
     /**
      * A string field that may be missing or null.
      *
-     * @param array<string, mixed> $json
+     * @param array<mixed, mixed> $json the decoded object that holds the field
      */
-    final protected static function string(array $json, string $field): ?string
+    final public static function string(array $json, string $field, string $location = 'body'): ?string
     {
         $value = $json[$field] ?? null;
         if ($value === null) {
@@ -93,19 +97,33 @@ abstract readonly class JsonBody
 
         return \is_string($value)
             ? $value
-            : throw new ValidationFailed("body.$field: Input should be a valid string");
+            : throw new ValidationFailed("$location.$field: Input should be a valid string");
+    }
+
+    /**
+     * An integer field the request must carry.
+     *
+     * @param array<mixed, mixed> $json the decoded object that holds the field
+     */
+    final public static function requiredInteger(array $json, string $field, string $location = 'body'): int
+    {
+        if (!\array_key_exists($field, $json)) {
+            throw new ValidationFailed("$location.$field: Field required");
+        }
+
+        return self::integerValue($json[$field], "$location.$field");
     }
 
     /**
      * An integer field that may be missing or null.
      *
-     * @param array<string, mixed> $json
+     * @param array<mixed, mixed> $json the decoded object that holds the field
      */
-    final protected static function integer(array $json, string $field): ?int
+    final public static function integer(array $json, string $field, string $location = 'body'): ?int
     {
         $value = $json[$field] ?? null;
 
-        return $value === null ? null : self::integerValue($value, "body.$field");
+        return $value === null ? null : self::integerValue($value, "$location.$field");
     }
 
     /**
@@ -141,15 +159,29 @@ abstract readonly class JsonBody
     }
 
     /**
+     * A boolean field the request must carry.
+     *
+     * @param array<mixed, mixed> $json the decoded object that holds the field
+     */
+    final public static function requiredBoolean(array $json, string $field, string $location = 'body'): bool
+    {
+        if (!\array_key_exists($field, $json)) {
+            throw new ValidationFailed("$location.$field: Field required");
+        }
+
+        return self::booleanValue($json[$field], "$location.$field");
+    }
+
+    /**
      * A boolean field that may be missing or null.
      *
-     * @param array<string, mixed> $json
+     * @param array<mixed, mixed> $json the decoded object that holds the field
      */
-    final protected static function boolean(array $json, string $field): ?bool
+    final public static function boolean(array $json, string $field, string $location = 'body'): ?bool
     {
         $value = $json[$field] ?? null;
 
-        return $value === null ? null : self::booleanValue($value, "body.$field");
+        return $value === null ? null : self::booleanValue($value, "$location.$field");
     }
 
     /**
@@ -193,7 +225,7 @@ abstract readonly class JsonBody
     /**
      * Whether the request names the field at all (null counts as named).
      *
-     * @param array<string, mixed> $json
+     * @param array<mixed, mixed> $json the decoded object that holds the field
      */
     final protected static function has(array $json, string $field): bool
     {
@@ -204,7 +236,7 @@ abstract readonly class JsonBody
      * A field that must be there and must be an object, as a dictionary of
      * its fields (Python's validation of a nested model).
      *
-     * @param array<string, mixed> $json
+     * @param array<mixed, mixed> $json the decoded object that holds the field
      *
      * @return array<mixed, mixed>
      */
@@ -226,7 +258,7 @@ abstract readonly class JsonBody
      * 32-character form of Python's `UUID.hex`: the transfer receipts are
      * stored under it.
      *
-     * @param array<string, mixed> $json
+     * @param array<mixed, mixed> $json the decoded object that holds the field
      */
     final protected static function uuid(array $json, string $field): string
     {

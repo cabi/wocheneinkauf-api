@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http;
 
-use App\Web\WebShellController;
+use App\Web\WebRoutes;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
@@ -26,10 +26,10 @@ final readonly class SecurityHeadersListener
 
         // The page of a missing build (503, webclient.py:28) carries the headers too; FastAPI's
         // errors, such as the 405 of a HEAD request, carry none.
-        $shellAnswers = WebShellController::SHELL_ROUTE === $route && ($response->isSuccessful() || 503 === $response->getStatusCode());
+        $shellAnswers = WebRoutes::SHELL === $route && ($response->isSuccessful() || 503 === $response->getStatusCode());
 
         // Only a served asset carries the headers. The 404 of a missing one is FastAPI's bare JSON error (webclient.py:56).
-        $assetAnswers = WebShellController::ASSET_ROUTE === $route && $response->isSuccessful();
+        $assetAnswers = WebRoutes::ASSET === $route && $response->isSuccessful();
 
         if (! $shellAnswers && ! $assetAnswers) {
             return;

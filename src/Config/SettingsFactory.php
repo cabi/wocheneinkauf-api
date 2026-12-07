@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Config;
 
-
 /**
- * Builds Settings from the environment with the validation of app/config.py: a bad
- * value throws ConfigurationException, which stops the kernel at boot (plan decision 8).
+ * Builds Settings from the WOCHENEINKAUF_* variables with the validation of app/config.py:
+ * a bad value throws ConfigurationException, which stops the kernel at boot (plan decision 8).
+ * config/services.yaml binds the variables of the environment; tests pass an array.
  */
 final class SettingsFactory
 {
@@ -15,10 +15,6 @@ final class SettingsFactory
 
     /** The images directory below the project when WOCHENEINKAUF_IMAGES is not set. */
     private const DEFAULT_IMAGES_DIR = '/var/images';
-
-    /** The placeholder that the committed .env uses for the project directory. */
-    private const PROJECT_DIR_PLACEHOLDER = '%kernel.project_dir%';
-
 
     private function __construct()
     {
@@ -37,8 +33,6 @@ final class SettingsFactory
         if ($privacy && ($operator === null || $contact === null)) {
             throw new ConfigurationException('privacy notice is on: set WOCHENEINKAUF_OPERATOR and WOCHENEINKAUF_CONTACT (name and contact of whoever runs this server), or disable the notice with WOCHENEINKAUF_PRIVACY=off');
         }
-
-
         return new Settings(
             imagesDir: self::string($env, 'IMAGES') ?? dirname(__DIR__, 2).self::DEFAULT_IMAGES_DIR,
             apiPrefix: self::normalizePrefix($env[self::ENV_PREFIX.'API_PREFIX'] ?? '/'),
@@ -62,24 +56,6 @@ final class SettingsFactory
             contact: $contact,
             privacyFile: self::string($env, 'PRIVACY_FILE'),
         );
-    }
-
-    /**
-     * The settings of the process environment, read as the Symfony env processors read it:
-     * $_ENV first, then $_SERVER, then getenv().
-     */
-    public static function fromEnvironment(): Settings
-    {
-        $env = [];
-        foreach ([getenv(), $_SERVER, $_ENV] as $source) {
-            foreach ($source as $name => $value) {
-                if (\is_string($name) && \is_string($value) && str_starts_with($name, self::ENV_PREFIX)) {
-                    $env[$name] = str_replace(self::PROJECT_DIR_PLACEHOLDER, dirname(__DIR__, 2), $value);
-                }
-            }
-        }
-
-        return self::load($env);
     }
 
     /**

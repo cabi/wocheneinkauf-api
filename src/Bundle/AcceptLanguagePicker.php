@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace App\Bundle;
 
+use App\Privacy\PrivacyNotice;
+
 /**
  * Language negotiation for the server privacy notice (port of Python's
- * app.landing.pick_lang).
+ * app.landing.pick_lang). The languages to choose from and the default are
+ * those of PrivacyNotice, which renders the notice per language.
  */
 final class AcceptLanguagePicker
 {
-    private const LANGS = ['de', 'en'];
-    private const DEFAULT_LANG = 'en';
 
     /**
      * The best supported language from an Accept-Language header.
@@ -23,7 +24,7 @@ final class AcceptLanguagePicker
      */
     public static function pickLang(?string $acceptLanguage): string
     {
-        $best = self::DEFAULT_LANG;
+        $best = PrivacyNotice::DEFAULT_LANG;
         $bestQ = -1.0;
 
         foreach (explode(',', $acceptLanguage ?? '') as $range) {
@@ -31,7 +32,7 @@ final class AcceptLanguagePicker
             $primary = explode('-', strtolower(trim($parts[0])))[0];
             $q = self::quality(array_slice($parts, 1));
 
-            if (in_array($primary, self::LANGS, true) && $q > 0 && $q > $bestQ) {
+            if (in_array($primary, PrivacyNotice::LANGS, true) && $q > 0 && $q > $bestQ) {
                 $best = $primary;
                 $bestQ = $q;
             }

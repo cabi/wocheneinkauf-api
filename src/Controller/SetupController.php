@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Exception\ApiException;
 use App\Http\ApiResponse;
-use App\Http\CacheControlBag;
 use App\Setup\MigrationFailed;
 use App\Setup\MigrationService;
 use Psr\Log\LoggerInterface;
@@ -13,6 +13,7 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\JsonException;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 
 /**
@@ -20,6 +21,9 @@ use Symfony\Component\Routing\Attribute\Route;
  * shell access (docs/01-spec.md, "Portability"). The body is
  * {"token": "..."} with WOCHENEINKAUF_SETUP_TOKEN. An empty token switches
  * the endpoint off: it then does not exist.
+ *
+ * The errors are thrown; ApiErrorListener answers them with the {"detail": ...}
+ * body, and NoStoreListener marks the responses of the section no-store.
  */
 final readonly class SetupController
 {
@@ -35,11 +39,11 @@ final readonly class SetupController
     public function migrate(Request $request): ApiResponse
     {
         if ('' === $this->token) {
-            return $this->response(404, ['detail' => 'Not Found']);
+            throw new NotFoundHttpException();
         }
 
         if (! $this->isAuthorized($request)) {
-            return $this->response(401, ['detail' => 'unauthorized']);
+            throw new ApiException(401, 'unauthorized');
         }
 
         try {
@@ -47,10 +51,10 @@ final readonly class SetupController
         } catch (MigrationFailed $failure) {
             $this->logger->error('Migration through the setup endpoint failed.', ['exception' => $failure]);
 
-            return $this->response(500, ['detail' => 'migration failed']);
+            throw new ApiException(500, 'migration failed');
         }
 
-        return $this->response(200, ['ok' => true, 'migrations' => $migrations]);
+        return new ApiResponse(['ok' => true, 'migrations' => $migrations]);
     }
 
     /** A missing, malformed or wrong token is not authorized. */
@@ -63,14 +67,5 @@ final readonly class SetupController
         }
 
         return \is_string($token) && hash_equals($this->token, $token);
-    }
-
-    /** @param array<string, mixed> $body */
-    private function response(int $status, array $body): ApiResponse
-    {
-        $response = new ApiResponse($body, $status);
-        CacheControlBag::setCacheControl($response, 'no-store');
-
-        return $response;
     }
 }

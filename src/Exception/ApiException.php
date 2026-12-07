@@ -5,17 +5,16 @@ declare(strict_types=1);
 namespace App\Exception;
 
 use PHPMD\Attribute\SuppressWarnings;
-use PHPMD\Rule\Design\TooManyMethods;
 use PHPMD\Rule\Design\TooManyPublicMethods;
 
 /**
  * An error the API answers with its status and detail (docs/01-spec.md, error
  * catalogue). The detail is the message the clients show.
  *
- * One named constructor per entry of the catalogue; the constructors carry no
- * behaviour, so the size rules do not apply to this class.
+ * A named constructor per entry of the catalogue that has no subclass of its
+ * own. The constructors carry no behaviour, so the size rules do not apply to
+ * this class.
  */
-#[SuppressWarnings(TooManyMethods::class)]
 #[SuppressWarnings(TooManyPublicMethods::class)]
 class ApiException extends \RuntimeException
 {
@@ -24,21 +23,6 @@ class ApiException extends \RuntimeException
         public readonly string $detail,
     ) {
         parent::__construct($detail);
-    }
-
-    public static function listNotFound(): ListNotFound
-    {
-        return new ListNotFound();
-    }
-
-    public static function itemNotFound(): ItemNotFound
-    {
-        return new ItemNotFound();
-    }
-
-    public static function photoNotFound(): PhotoNotFound
-    {
-        return new PhotoNotFound();
     }
 
     public static function bundleNotFound(): self
@@ -54,21 +38,6 @@ class ApiException extends \RuntimeException
     public static function privacyNoticeDisabled(): self
     {
         return new self(404, 'privacy notice disabled');
-    }
-
-    public static function emptyText(): EmptyText
-    {
-        return new EmptyText();
-    }
-
-    public static function labelRequired(): LabelRequired
-    {
-        return new LabelRequired();
-    }
-
-    public static function notAPhoto(): NotAPhoto
-    {
-        return new NotAPhoto();
     }
 
     public static function nothingToChange(): self
@@ -109,26 +78,6 @@ class ApiException extends \RuntimeException
     public static function noteTooLong(): self
     {
         return new self(400, 'note too long (max 1000 characters)');
-    }
-
-    public static function itemAlreadyExists(): Conflict
-    {
-        return new Conflict();
-    }
-
-    public static function thumbnailExists(): ThumbnailExists
-    {
-        return new ThumbnailExists();
-    }
-
-    public static function itemChanged(): ItemChanged
-    {
-        return new ItemChanged();
-    }
-
-    public static function photoLimitReached(): PhotoLimitReached
-    {
-        return new PhotoLimitReached();
     }
 
     public static function transferSameList(): self

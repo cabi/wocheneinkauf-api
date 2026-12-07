@@ -20,8 +20,6 @@ use Symfony\Component\Routing\Attribute\Route;
  */
 final readonly class WebShellController
 {
-    public const SHELL_ROUTE = 'web_shell';
-    public const ASSET_ROUTE = 'web_asset';
 
     private const POLL_PLACEHOLDER = '__WOCHENEINKAUF_POLL_SECONDS__';
     private const NOT_BUILT = '<h1>Wocheneinkauf</h1><p>Webclient nicht gebaut / Web client not built. Run npm ci and npm run build in web/.</p>';
@@ -34,7 +32,7 @@ final readonly class WebShellController
     ) {
     }
 
-    #[Route('/', name: self::SHELL_ROUTE, methods: ['GET'])]
+    #[Route('/', name: WebRoutes::SHELL, methods: ['GET'])]
     public function shell(): Response
     {
         $index = $this->webDir.'/index.html';
@@ -47,7 +45,7 @@ final readonly class WebShellController
         return $this->html(str_replace(self::POLL_PLACEHOLDER, (string) $this->settings->longPollSeconds, $html), 200);
     }
 
-    #[Route('/{resource}', name: self::ASSET_ROUTE, methods: ['GET'], requirements: ['resource' => '.+'])]
+    #[Route('/{resource}', name: WebRoutes::ASSET, methods: ['GET'], requirements: ['resource' => '.+'])]
     public function asset(string $resource): BinaryFileResponse
     {
         $root = realpath($this->webDir);

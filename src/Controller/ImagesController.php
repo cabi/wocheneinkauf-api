@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Exception\ApiException;
+use App\Photo\ImageSize;
 use App\Photo\PhotoStorage;
 use App\Security\RequiresList;
 use App\Store\ListRow;
@@ -30,9 +31,7 @@ final readonly class ImagesController
     #[Route('/images/{name}', name: 'image_get', methods: ['GET'])]
     public function getImage(ListRow $current_list, Request $request, string $name, string $size = 'full'): Response
     {
-        if ($size !== 'full' && $size !== 'thumb') {
-            throw ApiException::invalidSize();
-        }
+        $wanted = ImageSize::tryFrom($size) ?? throw ApiException::invalidSize();
 
         $listId = $current_list->id;
         $hasThumb = $this->store->photoFile($listId, $name);
@@ -42,7 +41,7 @@ final readonly class ImagesController
 
         $path = $this->photos->imagePath($listId, $name);
         $thumb = $this->photos->thumbPath($listId, $name);
-        if ($size === 'thumb' && $hasThumb && is_file($thumb)) {
+        if ($wanted === ImageSize::Thumb && $hasThumb && is_file($thumb)) {
             $path = $thumb;
         }
         if (!is_file($path)) {

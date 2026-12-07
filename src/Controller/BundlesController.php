@@ -8,12 +8,15 @@ use App\Bundle\BundleCipher;
 use App\Codes\CodeNormalizer;
 use App\Config\Settings;
 use App\Exception\ApiException;
-use App\Exception\Conflict;
+use App\Exception\ListNotFound;
 use App\Http\ApiResponse;
 use App\Http\Body\CreateBundleBody;
 use App\RateLimit\RateLimitService;
 use App\Security\RequiresBundle;
+use App\Store\CreateWithRetry;
 use App\Store\Store;
+use PHPMD\Attribute\SuppressWarnings;
+use PHPMD\Rule\Design\CouplingBetweenObjects;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
@@ -22,11 +25,13 @@ use Symfony\Component\Routing\Attribute\Route;
  * The bundle routes of app/main.py: create_bundle and get_bundle. A bundle
  * is a sealed list of list codes behind a token; the lists are read when the
  * bundle is opened, so a deleted list is left out and an empty bundle is gone.
+ *
+ * A controller names the body, the list, the exceptions and the response of
+ * each of its routes, so it is coupled to all of them.
  */
+#[SuppressWarnings(CouplingBetweenObjects::class)]
 final readonly class BundlesController
 {
-    /** How many codes create_bundle tries before it gives up with a 500. */
-    private const CREATE_ATTEMPTS = 3;
 
     /** How many lists a bundle holds at least and at most (Python's MIN_BUNDLE_LISTS, MAX_BUNDLE_LISTS). */
     private const MIN_LISTS = 2;
@@ -63,25 +68,23 @@ final readonly class BundlesController
         if (\in_array('', $norms, true) || \count($names) !== \count($norms)) {
             $this->rates->hitNotFound($request);
 
-            throw ApiException::listNotFound();
+            throw new ListNotFound();
         }
 
         $now = $this->clock->now()->getTimestamp();
         $expiresAt = $now + $this->settings->bundleDays * self::DAY;
 
-        for ($attempt = 0; $attempt < self::CREATE_ATTEMPTS; ++$attempt) {
-            $token = BundleCipher::generate();
-
-            try {
+        $token = CreateWithRetry::onConflict(
+            function () use ($norms, $now, $expiresAt): string {
+                $token = BundleCipher::generate();
                 $this->store->createBundle(BundleCipher::tokenHash($token), BundleCipher::seal($token, $norms), $now, $expiresAt);
-            } catch (Conflict) {
-                continue;
-            }
 
-            return new ApiResponse(['token' => $token], 201);
-        }
+                return $token;
+            },
+            ApiException::couldNotCreateBundle(...),
+        );
 
-        throw ApiException::couldNotCreateBundle();
+        return new ApiResponse(['token' => $token], 201);
     }
 
     /**

@@ -14,6 +14,10 @@ use App\Http\JsonBody;
  *
  * A field the request leaves out has the model's default, as in Python; only
  * the note stays away when the request does not name it.
+ *
+ * The fields are validated by the field validators of JsonBody, at the location
+ * of the snapshot (such as "body.expected"), so that an error names the nested
+ * field as FastAPI does.
  */
 final readonly class TransferSnapshot
 {
@@ -30,12 +34,12 @@ final readonly class TransferSnapshot
     public static function fromJson(array $json, string $location): array
     {
         $fields = [
-            'id' => self::requiredInteger($json, 'id', $location),
-            'text' => self::requiredString($json, 'text', $location),
-            'emoji' => self::string($json, 'emoji', $location),
-            'created_at' => self::requiredInteger($json, 'created_at', $location),
-            'author' => self::string($json, 'author', $location),
-            'done' => self::requiredBoolean($json, 'done', $location),
+            'id' => JsonBody::requiredInteger($json, 'id', $location),
+            'text' => JsonBody::requiredString($json, 'text', $location),
+            'emoji' => JsonBody::string($json, 'emoji', $location),
+            'created_at' => JsonBody::requiredInteger($json, 'created_at', $location),
+            'author' => JsonBody::string($json, 'author', $location),
+            'done' => JsonBody::requiredBoolean($json, 'done', $location),
             'photo' => ($json['photo'] ?? null) === null ? null : self::photo($json, $location),
         ];
 
@@ -44,7 +48,7 @@ final readonly class TransferSnapshot
         }
 
         // A snapshot that names its note, even as null, compares the note too (Python's model_fields_set).
-        return [...$fields, 'note' => self::string($json, 'note', $location)];
+        return [...$fields, 'note' => JsonBody::string($json, 'note', $location)];
     }
 
     /**
@@ -63,74 +67,9 @@ final readonly class TransferSnapshot
         }
 
         return [
-            'id' => self::requiredInteger($photo, 'id', "$location.photo"),
-            'name' => self::requiredString($photo, 'name', "$location.photo"),
-            'thumb' => self::boolean($photo, 'thumb', "$location.photo") ?? false,
+            'id' => JsonBody::requiredInteger($photo, 'id', "$location.photo"),
+            'name' => JsonBody::requiredString($photo, 'name', "$location.photo"),
+            'thumb' => JsonBody::boolean($photo, 'thumb', "$location.photo") ?? false,
         ];
-    }
-
-    /**
-     * @param array<mixed, mixed> $json
-     */
-    private static function requiredString(array $json, string $field, string $location): string
-    {
-        if (!\array_key_exists($field, $json)) {
-            throw new ValidationFailed("$location.$field: Field required");
-        }
-
-        return self::string($json, $field, $location)
-            ?? throw new ValidationFailed("$location.$field: Input should be a valid string");
-    }
-
-    /**
-     * @param array<mixed, mixed> $json
-     */
-    private static function string(array $json, string $field, string $location): ?string
-    {
-        $value = $json[$field] ?? null;
-        if ($value === null) {
-            return null;
-        }
-
-        return \is_string($value)
-            ? $value
-            : throw new ValidationFailed("$location.$field: Input should be a valid string");
-    }
-
-    /**
-     * @param array<mixed, mixed> $json
-     */
-    private static function requiredInteger(array $json, string $field, string $location): int
-    {
-        if (!\array_key_exists($field, $json)) {
-            throw new ValidationFailed("$location.$field: Field required");
-        }
-
-        return JsonBody::integerValue($json[$field], "$location.$field");
-    }
-
-    /**
-     * @param array<mixed, mixed> $json
-     */
-    private static function requiredBoolean(array $json, string $field, string $location): bool
-    {
-        if (!\array_key_exists($field, $json)) {
-            throw new ValidationFailed("$location.$field: Field required");
-        }
-
-        return JsonBody::booleanValue($json[$field], "$location.$field");
-    }
-
-    /**
-     * @param array<mixed, mixed> $json
-     */
-    private static function boolean(array $json, string $field, string $location): ?bool
-    {
-        $value = $json[$field] ?? null;
-        if ($value === null) {
-            return null;
-        }
-
-        return JsonBody::booleanValue($value, "$location.$field");
     }
 }

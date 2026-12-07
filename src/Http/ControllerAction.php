@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http;
 
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
 
 /**
  * The action a request was routed to, for the request listeners that look at
@@ -30,6 +31,16 @@ final class ControllerAction
         }
 
         return self::$actions[$controller] ??= self::reflect($controller);
+    }
+
+    /**
+     * The action of a main request, or null for a sub-request (which belongs to
+     * its main request and was handled there) or for a request without an
+     * action of this application.
+     */
+    public static function forMainRequest(RequestEvent $event): ?\ReflectionMethod
+    {
+        return $event->isMainRequest() ? self::forRequest($event->getRequest()) : null;
     }
 
     private static function reflect(string $controller): ?\ReflectionMethod

@@ -24,12 +24,8 @@ final readonly class JsonSyntaxListener
 {
     public function __invoke(RequestEvent $event): void
     {
-        if (!$event->isMainRequest()) {
-            return;
-        }
-
         $request = $event->getRequest();
-        $action = ControllerAction::forRequest($request);
+        $action = ControllerAction::forMainRequest($event);
         if ($action === null || JsonBody::parameter($action) === null) {
             return;
         }

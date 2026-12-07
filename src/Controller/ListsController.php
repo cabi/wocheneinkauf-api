@@ -7,13 +7,13 @@ namespace App\Controller;
 use App\Codes\CodeGenerator;
 use App\Codes\CodeNormalizer;
 use App\Exception\ApiException;
-use App\Exception\Conflict;
 use App\Http\ApiResponse;
 use App\Http\Body\CreateListBody;
 use App\Http\ListRequests;
 use App\RateLimit\RateLimitService;
 use App\Security\RequiresList;
 use App\Security\RequiresWritableList;
+use App\Store\CreateWithRetry;
 use App\Store\ListRow;
 use App\Store\Store;
 use PHPMD\Attribute\SuppressWarnings;
@@ -31,8 +31,6 @@ use Symfony\Component\Routing\Attribute\Route;
 #[SuppressWarnings(CouplingBetweenObjects::class)]
 final readonly class ListsController
 {
-    /** How many codes create_list tries before it gives up with a 500. */
-    private const CREATE_ATTEMPTS = 3;
 
     public function __construct(
         private Store $store,
@@ -50,19 +48,17 @@ final readonly class ListsController
         $this->rates->hitCreate($request);
         $now = $this->clock->now()->getTimestamp();
 
-        for ($attempt = 0; $attempt < self::CREATE_ATTEMPTS; ++$attempt) {
-            $code = CodeGenerator::generate();
-
-            try {
+        $code = CreateWithRetry::onConflict(
+            function () use ($name, $now): string {
+                $code = CodeGenerator::generate();
                 $this->store->createList(CodeNormalizer::hashCode(CodeNormalizer::normalize($code) ?? $code), $name, $now);
-            } catch (Conflict) {
-                continue;
-            }
 
-            return new ApiResponse(['code' => $code, 'name' => $name], 201);
-        }
+                return $code;
+            },
+            ApiException::couldNotCreateList(...),
+        );
 
-        throw ApiException::couldNotCreateList();
+        return new ApiResponse(['code' => $code, 'name' => $name], 201);
     }
 
     #[RequiresList]

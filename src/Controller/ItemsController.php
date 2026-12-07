@@ -6,6 +6,7 @@ namespace App\Controller;
 
 use App\Config\Settings;
 use App\Exception\ApiException;
+use App\Exception\EmptyText;
 use App\Http\ApiResponse;
 use App\Http\Body\AddItemsBody;
 use App\Http\Body\MoveItemBody;
@@ -59,7 +60,7 @@ final readonly class ItemsController
 
         $items = $this->lists->splitBulk($body->text ?? '');
         if ($items === []) {
-            throw ApiException::emptyText();
+            throw new EmptyText();
         }
 
         foreach ($items as [$text]) {

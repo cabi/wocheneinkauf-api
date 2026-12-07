@@ -19,7 +19,11 @@ use Symfony\Component\HttpKernel\KernelEvents;
 #[AsEventListener(event: KernelEvents::RESPONSE, priority: 8)]
 final readonly class NoStoreListener
 {
-    private const PRIVATE_SECTIONS = ['lists', 'list', 'items', 'photos', 'images', 'events'];
+    /**
+     * Path sections after the API prefix. "setup" has no Python counterpart: the
+     * migration result and the errors of the setup route are not cacheable either.
+     */
+    private const PRIVATE_SECTIONS = ['lists', 'list', 'items', 'photos', 'images', 'events', 'setup'];
 
     public function __construct(
         private Settings $settings,

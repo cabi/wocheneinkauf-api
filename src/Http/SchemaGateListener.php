@@ -6,6 +6,7 @@ namespace App\Http;
 
 use App\Exception\SchemaOutdated;
 use App\Schema\SchemaStatus;
+use App\Web\WebRoutes;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
@@ -27,9 +28,6 @@ final readonly class SchemaGateListener
     /** Request attribute where the gate leaves its answer (bool), for the listeners of kernel.terminate. */
     public const SCHEMA_CURRENT_ATTRIBUTE = '_schema_current';
 
-    /** Routes of the web shell and its assets. */
-    public const WEB_ROUTE_PREFIX = 'web_';
-
     public function __construct(
         private SchemaStatus $schema,
         #[Autowire('%wocheneinkauf.schema_gate%')]
@@ -48,7 +46,7 @@ final readonly class SchemaGateListener
 
         $route = $event->getRequest()->attributes->getString('_route');
 
-        if ($route === self::SETUP_ROUTE || str_starts_with($route, self::WEB_ROUTE_PREFIX)) {
+        if ($route === self::SETUP_ROUTE || str_starts_with($route, WebRoutes::PREFIX)) {
             return;
         }
 

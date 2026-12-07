@@ -8,6 +8,7 @@ use App\Bundle\AcceptLanguagePicker;
 use App\Config\Settings;
 use App\Exception\ApiException;
 use App\Privacy\PrivacyNotice;
+use App\Privacy\PrivacyNoticeLoader;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -17,6 +18,7 @@ final readonly class PrivacyController
 {
     public function __construct(
         private Settings $settings,
+        private PrivacyNoticeLoader $notices,
     ) {
     }
 
@@ -33,7 +35,7 @@ final readonly class PrivacyController
             $lang = AcceptLanguagePicker::pickLang($request->headers->get('Accept-Language'));
         }
 
-        $notice = PrivacyNotice::load($this->settings)
+        $notice = $this->notices->load()
             ?? throw new \LogicException('The privacy notice is enabled, so it loads.');
 
         return new Response($notice->text($lang), 200, [

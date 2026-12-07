@@ -7,7 +7,7 @@ namespace App\Controller;
 use App\Config\Settings;
 use App\Emoji\EmojiWords;
 use App\Http\ApiResponse;
-use App\Privacy\PrivacyNotice;
+use App\Privacy\PrivacyNoticeLoader;
 use Symfony\Component\Routing\Attribute\Route;
 
 /** GET /info: what the client needs to find the API (app/main.py info). */
@@ -19,15 +19,14 @@ final readonly class InfoController
     public function __construct(
         private Settings $settings,
         private EmojiWords $words,
+        private PrivacyNoticeLoader $notices,
     ) {
     }
 
     #[Route('/info', name: 'info', methods: ['GET'])]
     public function info(): ApiResponse
     {
-        // Resolving PrivacyNotice from the container with the notice off is
-        // a wiring error, so the notice is loaded here, as the API does.
-        $notice = $this->settings->privacy ? PrivacyNotice::load($this->settings) : null;
+        $notice = $this->notices->load();
 
         return new ApiResponse([
             'version' => self::VERSION,

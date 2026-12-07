@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Transfers;
 
 use App\Config\Settings;
-use App\Http\Body\TransferBody;
 use App\Http\ListRequests;
 use App\Store\ListRow;
 use App\Store\Store;
@@ -33,20 +32,20 @@ final readonly class TransferService
      *
      * @return TransferResult
      */
-    public function transfer(ListRow $source, ListRow $target, int $itemId, TransferBody $body): array
+    public function transfer(ListRow $source, ListRow $target, int $itemId, TransferInput $input): array
     {
-        $resolved = $body->text === null ? null : $this->lists->resolveText($body->text);
+        $resolved = $input->text === null ? null : $this->lists->resolveText($input->text);
         if ($resolved !== null) {
             $this->lists->checkLength($resolved[0]);
         }
 
-        $note = $body->noteGiven ? $this->lists->cleanNote($body->note) : null;
+        $note = $input->noteGiven ? $this->lists->cleanNote($input->note) : null;
 
         return $this->store->transferItem(
             $source->id,
             $target->id,
             $itemId,
-            new TransferRequest($body->operationId, $body->expected, $resolved, $body->persist, $note, $body->noteGiven),
+            new TransferRequest($input->operationId, $input->expected, $resolved, $input->persist, $note, $input->noteGiven),
             $this->clock->now()->getTimestamp(),
             $this->settings->maxPersistentPhotos,
         );

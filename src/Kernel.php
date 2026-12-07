@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace App;
 
-use App\Config\SettingsFactory;
-use App\Privacy\PrivacyNotice;
+use App\Privacy\PrivacyNoticeLoader;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Component\HttpKernel\Kernel as BaseKernel;
 
@@ -22,6 +21,6 @@ final class Kernel extends BaseKernel
     {
         parent::boot();
 
-        PrivacyNotice::load(SettingsFactory::fromEnvironment());
+        $this->getContainer()->get(PrivacyNoticeLoader::class)->load();
     }
 }

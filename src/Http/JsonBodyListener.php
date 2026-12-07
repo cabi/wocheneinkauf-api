@@ -11,7 +11,7 @@ use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 
 /**
- * Validates the path and query parameters of the action (RequestParameters)
+ * Validates the path and query parameters of the action (RequestParams::validate())
  * and then its JSON body, in the order FastAPI resolves them: the
  * dependencies first (ListContextResolver answers 404 list_not_found), then
  * the path and query parameters, then the body.
@@ -26,17 +26,13 @@ final readonly class JsonBodyListener
 {
     public function __invoke(RequestEvent $event): void
     {
-        if (!$event->isMainRequest()) {
-            return;
-        }
-
         $request = $event->getRequest();
-        $action = ControllerAction::forRequest($request);
+        $action = ControllerAction::forMainRequest($event);
         if ($action === null) {
             return;
         }
 
-        RequestParameters::validate($action, $request);
+        RequestParams::validate($action, $request);
 
         $body = JsonBody::parameter($action);
         if ($body === null) {
