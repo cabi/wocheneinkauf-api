@@ -101,7 +101,7 @@ final readonly class ListContextResolver
     /** The list of a list code, or null when the code is not one of a list. */
     private function findList(?string $code): ?ListRow
     {
-        $normalized = CodeNormalizer::normalize($code ?? '');
+        $normalized = CodeNormalizer::normalizeHeader($code ?? '');
 
         return $normalized === null ? null : $this->store->findList(CodeNormalizer::hashCode($normalized));
     }
@@ -118,7 +118,7 @@ final readonly class ListContextResolver
     private function bundle(Request $request): array
     {
         $lists = [];
-        $token = CodeNormalizer::normalize($this->header($request, 'X-Wocheneinkauf-Bundle') ?? '');
+        $token = CodeNormalizer::normalizeHeader($this->header($request, 'X-Wocheneinkauf-Bundle') ?? '');
         if ($token !== null) {
             $payload = $this->store->findBundle(BundleCipher::tokenHash($token), $this->clock->now()->getTimestamp());
             $lists = $payload === null ? [] : $this->bundleLists($token, $payload);

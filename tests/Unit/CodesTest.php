@@ -87,15 +87,27 @@ describe('test_codes.py', function (): void {
         }
     });
 
-    it('extra: NEL and NBSP are ignored as single bytes, the way a header carries them (app/codes.py normalize)', function (): void {
+    it('extra: NEL and NBSP are ignored as single bytes in a header, where they are one byte each (app/codes.py normalize)', function (): void {
         $norm = '0123456789abcdefghjkmnpqrs';
         $normalize = CodeNormalizer::class;
 
-        expect($normalize::normalize("\x85".$norm))->toBe($norm)
-            ->and($normalize::normalize("\xA0".$norm))->toBe($norm)
-            ->and($normalize::normalize('0123'."\x85".'4567'.substr($norm, 8)))->toBe($norm)
-            // A UTF-8 NBSP is two bytes in a header, which makes the code too long: rejected, as in Python.
-            ->and($normalize::normalize("\xC2\xA0".$norm))->toBeNull();
+        expect($normalize::normalizeHeader("\x85".$norm))->toBe($norm)
+            ->and($normalize::normalizeHeader("\xA0".$norm))->toBe($norm)
+            ->and($normalize::normalizeHeader('0123'."\x85".'4567'.substr($norm, 8)))->toBe($norm)
+            // A UTF-8 NBSP is two bytes there, two characters of which one is no code symbol: rejected, as in Python.
+            ->and($normalize::normalizeHeader("\xC2\xA0".$norm))->toBeNull();
+    });
+
+    it('extra: the Unicode whitespace of str.split() is ignored in the text of a JSON body or URL path, and bytes that are no UTF-8 are no code (app/codes.py normalize)', function (): void {
+        $norm = '0123456789abcdefghjkmnpqrs';
+        $normalize = CodeNormalizer::class;
+
+        expect($normalize::normalize("\u{A0}".$norm))->toBe($norm)
+            ->and($normalize::normalize('0123'."\u{85}".'4567'.substr($norm, 8)))->toBe($norm)
+            ->and($normalize::normalize("\u{2007}\u{3000}".$norm))->toBe($norm)
+            ->and($normalize::normalize($norm."\u{1680}"))->toBe($norm)
+            // The decoders of the Python API turn such a byte into U+FFFD, which is no code symbol.
+            ->and($normalize::normalize("\xA0".$norm))->toBeNull();
     });
 
     it('test_format_groups — format puts dashes after every four symbols', function (): void {
