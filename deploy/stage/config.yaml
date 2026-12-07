@@ -12,3 +12,10 @@ composer_version: "2"
 # An environment variable wins over that file, so the staging project uses the ddev database.
 web_environment:
     - DATABASE_URL=mysql://db:db@db:3306/db?serverVersion=10.11.19-MariaDB&charset=utf8mb4
+# The ddev router reaches Apache from a private address: trust it, so the stage
+# rate-limits per client like an installation behind a proxy. The production
+# env file of the release keeps its own (empty) value.
+    - TRUSTED_PROXIES=172.16.0.0/12
+# pm.max_children is 8 on the stage: 8 - 4 = 4 long polls server-wide
+# (docs/08-deployment.md, section on the long-poll caps).
+    - WOCHENEINKAUF_EVENTS_TOTAL=4
