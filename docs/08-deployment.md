@@ -30,10 +30,21 @@ FTP client and run the database migrations through an HTTP endpoint.
   and the Apache `TimeOut` at least as high. The long poll of the web shell
   (`GET /events` for an open list) keeps a request open for up to
   `WOCHENEINKAUF_LONG_POLL_SECONDS`.
-- No `post_max_size` or `upload_max_filesize` is needed for photos: they are
-  sent as raw JPEG bodies of at most 5 MB
+- Enough PHP-FPM workers (`pm.max_children`) for the open tabs: every open long
+  poll (`GET /events`) holds one worker for up to
+  `WOCHENEINKAUF_LONG_POLL_SECONDS`. `pm.max_children` must be at least the
+  number of clients that poll at the same time, plus headroom for the other
+  requests. Measured in the staging project of section 3 with
+  `pm.max_children = 8`: with 7 long polls open, `healthz` and a write each
+  answered in 0.03 s; with 8 open, both waited 24 s, until the long polls
+  ended.
+- `post_max_size` of at least 5 MB plus some margin (the PHP default, 8M, is
+  enough). Photos are sent as raw JPEG bodies of at most 5 MB
   (`App\Config\Settings::MAX_IMAGE_BYTES`) with their own size check, not as
-  form uploads.
+  form uploads, so `upload_max_filesize` does not matter. A smaller
+  `post_max_size` does not reject the photo, but PHP logs a warning ("POST
+  Content-Length of ... bytes exceeds the limit of ...") for every photo, and
+  with `display_errors` on it puts the warning in front of the JSON response.
 - A writable `var/` directory in the release: `var/cache` for the compiled
   container, `var/images` for the uploaded photos, `var/log` for logs.
 - The installation directory is reachable over HTTPS.
@@ -106,8 +117,35 @@ Options: `--env-file=<file>` and `--out=<dir>` (inside `var/`),
 `var/release` holds `.env.local.php` with all secrets. Do not commit it, do
 not send it to anybody and delete old copies.
 
-`make release-serve` serves `var/release/public` inside the ddev container on
-port 8094, for a local check of the built release.
+### Check the release locally
+
+`make release-stage` runs the release the way the hoster does, with Apache 2.4
+and php-fpm, in a second ddev project:
+
+1. `make release` builds `var/release`, which is copied to `var/stage/app`
+   (git-ignored, it holds the same `.env.local.php`). The staging project is
+   configured by [deploy/stage/config.yaml](../deploy/stage/config.yaml):
+   document root `app/public`, MariaDB 10.11.
+2. `ddev start` starts the project `wocheneinkauf-api-stage`. Its database is
+   dropped and created empty, so every run starts from scratch.
+3. The first setup of section 5 runs with curl: `GET /healthz` must answer
+   `503 schema_outdated`, `POST /setup/migrate` with the setup token from
+   `deploy/.env.production.local` must answer `200`, then `GET /healthz` must
+   answer `200`. Any other answer stops the target with a message.
+4. The target prints the Apache version, `pm.max_children`,
+   `max_execution_time`, `upload_max_filesize`, `post_max_size` and the Apache
+   `Timeout` of the staging container.
+
+The site is then served at <https://wocheneinkauf-api-stage.ddev.site>. Open
+it in a browser, create a list, upload a photo and open the privacy page: a
+deep link like `/privacy` must reach `index.php` through the rewrite rules of
+`public/.htaccess`. `make release-stage` can be repeated at any time.
+`make release-unstage` stops the project and removes its containers.
+
+The release takes `DATABASE_URL` from `.env.local.php`. The staging project
+sets the environment variable `DATABASE_URL` to its own database, and an
+environment variable wins over the file, so the configured database is never
+touched. The numbers in section 1 come from this project.
 
 ## 4. Upload
 
@@ -244,7 +282,8 @@ with a pending migration gets no pass and therefore no such entry
   the site has few visitors, as long as somebody opens it.
 - Each open long poll (`GET /events` for an open list) occupies one PHP
   worker for up to `WOCHENEINKAUF_LONG_POLL_SECONDS`. Keep the value low on
-  small packages (see section 2) and match `max_execution_time`.
+  small packages (see section 2) and match `max_execution_time` and
+  `pm.max_children` (see section 1).
 - The rate limits (`WOCHENEINKAUF_RATE_*`) apply per client address. A request
   above the limit gets `429` with a `Retry-After` header. The address is
   read from `X-Forwarded-For` only for the proxies in `TRUSTED_PROXIES`. An
@@ -256,7 +295,8 @@ with a pending migration gets no pass and therefore no such entry
 
 - All secrets are in `.env.local.php`, outside the document root. The web
   server cannot deliver it: `public/.htaccess` passes requests for files that
-  do not exist to `index.php`, and a request for `/.env.local.php` gets `404`.
+  do not exist to `index.php`; a request for `/.env.local.php` gets `403` or
+  `404`, never the file.
 - The document root is `public/`. Nothing else in the release is reachable
   over HTTP.
 - `WOCHENEINKAUF_SETUP_TOKEN` stays empty except for the migration. Choose a

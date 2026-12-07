@@ -22,6 +22,7 @@ ddev composer test          # creates the test database, then runs Pest
 make test                    # same, via the Makefile
 make qa                      # tests + PHPStan + PHPMD
 make release                 # production release for the FTP upload, needs deploy/.env.production.local
+make release-stage           # the built release on Apache and php-fpm (make release-unstage stops it)
 ```
 
 The site is served at <http://wocheneinkauf-api.ddev.site> (docroot `public/`).
@@ -29,7 +30,8 @@ The API and the web shell are mounted under `WOCHENEINKAUF_API_PREFIX` (default
 `/`): the shell answers at `{prefix}/` and the API routes under the same prefix.
 
 `make help` lists the host-side wrappers for the ddev commands (`start`,
-`stop`, `logs`, `ssh`, `test`, `phpstan`, `phpmd`, `qa`, `build`, `release`, `release-serve`, ...).
+`stop`, `logs`, `ssh`, `test`, `phpstan`, `phpmd`, `qa`, `build`, `release`,
+`release-stage`, `release-unstage`, ...).
 
 ## Quality gates
 

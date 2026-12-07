@@ -1,0 +1,14 @@
+# Template for the staging project (make release-stage copies it to var/stage/.ddev/config.yaml).
+name: wocheneinkauf-api-stage
+type: php
+docroot: app/public
+php_version: "8.4"
+webserver_type: apache-fpm
+database:
+    type: mariadb
+    version: "10.11"
+composer_version: "2"
+# The release takes DATABASE_URL from its .env.local.php, which names the database on the server.
+# An environment variable wins over that file, so the staging project uses the ddev database.
+web_environment:
+    - DATABASE_URL=mysql://db:db@db:3306/db?serverVersion=10.11.19-MariaDB&charset=utf8mb4
