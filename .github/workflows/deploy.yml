@@ -1,0 +1,146 @@
+# Deploys a release. A pushed tag "v..." builds the release with the secrets and
+# variables of the environment "production", uploads it and runs the migration.
+# A manual run with the target "null" only prints the upload and the migration.
+# The artifact of the build carries no env file: the deploy job writes
+# .env.local.php into the downloaded release, from the secrets.
+# See docs/08-deployment.md, section "Deployment with GitHub Actions".
+name: Deploy
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '"null" prints the upload and the migration, "ftp" runs both.'
+        type: choice
+        options:
+          - 'null'
+          - 'ftp'
+        default: 'null'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/build.yml
+    with:
+      environment: production
+    secrets: inherit
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    # A pushed tag deploys. A manual run deploys only with the target "ftp".
+    if: github.event_name == 'push' || inputs.target != 'null'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: ctype, iconv, mbstring, xml, pdo_mysql
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/composer
+          key: composer-${{ hashFiles('composer.lock') }}
+
+      - name: Install the dependencies of the tools
+        # tools/render-production-env.php and tools/build-release.php need
+        # vendor/autoload.php. The Composer scripts of the project have no
+        # purpose for this checkout, so they are skipped.
+        run: composer install --no-dev --no-progress --no-scripts
+
+      # The build tool writes only inside var/.
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: var/release
+
+      - name: Render the env file
+        # The artifact carries no env file, because the repository is public.
+        # It is rendered here from the secrets, like the build job renders it
+        # before the build.
+        run: php tools/render-production-env.php
+        env:
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
+          DEFAULT_URI: ${{ vars.DEFAULT_URI }}
+          WOCHENEINKAUF_OPERATOR: ${{ vars.WOCHENEINKAUF_OPERATOR }}
+          WOCHENEINKAUF_CONTACT: ${{ vars.WOCHENEINKAUF_CONTACT }}
+          WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
+          TRUSTED_PROXIES: ${{ vars.TRUSTED_PROXIES }}
+
+      - name: Write the env file into the release
+        # Checks the configuration with the classes of the release, then writes
+        # .env.local.php with mode 0600 into var/release.
+        run: php tools/build-release.php --env-only
+
+      - name: Show the deployment steps in the job summary
+        if: github.event_name != 'push' && inputs.target == 'null'
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
+          WOCHENEINKAUF_BASE_URL: ${{ vars.DEFAULT_URI }}
+          WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
+          WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
+        run: |
+          {
+              echo "## Null deployment"
+              echo
+              echo "The build passed. Nothing was uploaded and no migration ran."
+              echo
+              echo "### Upload"
+              echo
+              echo '```'
+              tools/deploy-ftp.sh --dry-run
+              echo '```'
+              echo
+              echo "### Migration"
+              echo
+              echo '```'
+              tools/trigger-migration.sh --dry-run
+              echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install lftp
+        if: github.event_name == 'push' || inputs.target == 'ftp'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes lftp
+
+      - name: Upload the release
+        if: github.event_name == 'push' || inputs.target == 'ftp'
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
+        run: tools/deploy-ftp.sh
+
+      - name: Run the migration
+        if: github.event_name == 'push' || inputs.target == 'ftp'
+        env:
+          WOCHENEINKAUF_BASE_URL: ${{ vars.DEFAULT_URI }}
+          WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
+          WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
+        run: tools/trigger-migration.sh

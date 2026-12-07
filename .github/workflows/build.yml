@@ -1,0 +1,186 @@
+# Runs the tests and builds a release. ci.yml calls this workflow with dummy
+# values in the environment "test", deploy.yml calls it with the secrets and
+# variables of the environment "production". See docs/08-deployment.md,
+# section "Deployment with GitHub Actions".
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment for the release job, "test" or "production".
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          # The image creates this database while it starts. tests/Setup/MigrationTest.php
+          # opens it next to the database of DATABASE_URL.
+          MARIADB_DATABASE: wek_tests_migration
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # CI runs the tests as root, with the root access of the service.
+      DATABASE_URL: mysql://root:root@127.0.0.1:3306/wocheneinkauf_test?serverVersion=10.11.19-MariaDB&charset=utf8mb4
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: ctype, iconv, mbstring, xml, pdo_mysql
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/composer
+          key: composer-${{ hashFiles('composer.lock') }}
+
+      - name: Install dependencies
+        run: |
+          composer install --no-progress
+          npm ci --prefix web
+
+      - name: Build the web client
+        run: npm run build --prefix web
+
+
+      - name: Test
+        # The group e2e needs a running server, so those tests run locally with
+        # "make test-e2e" and on the stage, not here.
+        run: |
+          composer test:prepare
+          vendor/bin/pest --exclude-group e2e
+
+      - name: Static analysis
+        run: |
+          composer phpstan
+          composer phpmd
+
+  release:
+    name: Release
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Check the environment input
+        # Stop a typo here, before a release is built without the secrets.
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          case "$ENVIRONMENT" in
+              test | production) ;;
+              *)
+                  echo "::error::The input environment must be test or production, got \"$ENVIRONMENT\"."
+                  exit 1
+                  ;;
+          esac
+
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: ctype, iconv, mbstring, xml, pdo_mysql
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/composer
+          key: composer-${{ hashFiles('composer.lock') }}
+
+      - name: Install dependencies
+        run: |
+          composer install --no-progress
+          npm ci --prefix web
+
+      - name: Render the env file with dummy values
+        if: inputs.environment == 'test'
+        # No secret is read in this case, so the workflow also runs for pull
+        # requests from forks.
+        run: php tools/render-production-env.php
+        env:
+          APP_SECRET: facb7059b97fe05e60bd649596a38ed549b019809b7550f33581d44f9c96e4ab
+          DATABASE_URL: mysql://release:release@127.0.0.1:3306/release?serverVersion=10.11.19-MariaDB&charset=utf8mb4
+          DEFAULT_URI: https://release.example.org
+          WOCHENEINKAUF_OPERATOR: CI Build
+          WOCHENEINKAUF_CONTACT: ci@example.org
+          WOCHENEINKAUF_SETUP_TOKEN: f26c580815474c92f99827ec10215725dd8d95be509bb62aea47be32b67ec540
+
+      - name: Render the env file
+        if: inputs.environment == 'production'
+        run: php tools/render-production-env.php
+        env:
+          APP_SECRET: facb7059b97fe05e60bd649596a38ed549b019809b7550f33581d44f9c96e4ab
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          WOCHENEINKAUF_SETUP_TOKEN: f26c580815474c92f99827ec10215725dd8d95be509bb62aea47be32b67ec540
+          DEFAULT_URI: ${{ vars.DEFAULT_URI }}
+          WOCHENEINKAUF_OPERATOR: ${{ vars.WOCHENEINKAUF_OPERATOR }}
+          WOCHENEINKAUF_CONTACT: ${{ vars.WOCHENEINKAUF_CONTACT }}
+          WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
+          TRUSTED_PROXIES: ${{ vars.TRUSTED_PROXIES }}
+
+      - name: Build the release
+        run: php tools/build-release.php --build-web
+
+      - name: Remove the env file from the release
+        # The artifact of a public repository must never hold secrets. The deploy
+        # job writes .env.local.php again, from the secrets, after the download.
+        run: rm var/release/.env.local.php
+
+      - name: Keep the release as an artifact
+        # The release contains hidden files, its .htaccess files.
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: var/release
+          retention-days: 7
+          overwrite: true
+          include-hidden-files: true
+
+      - name: Write the job summary
+        run: |
+          files=$(find var/release -type f | wc --lines)
+          size=$(du -sh var/release | cut --fields 1)
+          {
+              echo "## Release"
+              echo
+              echo "The artifact carries no env file with secrets: the deploy job writes it."
+              echo
+              echo "$files files, $size. The RELEASE file:"
+              echo
+              echo '```'
+              cat var/release/RELEASE
+              echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
