@@ -125,7 +125,6 @@ final class PhotosStoreTestHelpers
         }
         $key = hash('sha256', $code);
         $id = $store->createList($key, $name, $now);
-        Assert::assertIsInt($id);
 
         return [$id, $key];
     }

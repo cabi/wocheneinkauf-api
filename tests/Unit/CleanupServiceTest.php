@@ -163,7 +163,7 @@ final class CleanupServiceTestHelpers
 
         $store->addItems($fullOld, [['A', null]], null, $now);
         $store->addItems($fullMid, [['A', null]], null, $now);
-        [$done] = $store->addItems($doneOnly, [['A', null]], null, $now);
+        [[$done]] = $store->addItems($doneOnly, [['A', null]], null, $now);
         $store->updateItem($doneOnly, self::itemId($done), null, true);
 
         return [$emptyOld, $emptyNew, $fullOld, $fullMid, $doneOnly];
