@@ -47,6 +47,12 @@ final class WebClientTestHelpers
         self::write(self::webDir().'/assets/main-12345678.js', self::SCRIPT);
     }
 
+    /** Writes a further asset next to the fixture files, restored by restore(). */
+    public static function writeAsset(string $file, string $content): void
+    {
+        self::write(self::webDir().'/assets/'.$file, $content);
+    }
+
     public static function writeIndex(string $html): void
     {
         self::write(self::webDir().'/index.html', $html);
@@ -253,6 +259,26 @@ describe('test_webclient.py', function (): void {
             ->and($asset->headers['content-security-policy'] ?? null)->toContain("default-src 'none'")
             ->and($asset->headers['referrer-policy'] ?? null)->toBe('no-referrer')
             ->and($asset->headers['x-content-type-options'] ?? null)->toBe('nosniff');
+    });
+
+    it('extra: an asset carries the content type of its file name, with the charset for text (starlette StaticFiles)', function (): void {
+        // Content that libmagic alone classifies as plain text.
+        WebClientTestHelpers::writeAsset('main-87654321.css', 'body{color:red}');
+        WebClientTestHelpers::writeAsset('unknown.zzz', 'whatever');
+
+        $script = ApiTestCase::request('GET', '/assets/main-12345678.js');
+        expect($script->status)->toBe(200)
+            ->and($script->headers['content-type'] ?? null)->toBe('text/javascript; charset=utf-8');
+
+        $style = ApiTestCase::request('GET', '/assets/main-87654321.css');
+        expect($style->status)->toBe(200)
+            ->and($style->headers['content-type'] ?? null)->toBe('text/css; charset=utf-8')
+            ->and($style->headers['cache-control'] ?? null)->toBe('public, max-age=31536000, immutable');
+
+        $unknown = ApiTestCase::request('GET', '/assets/unknown.zzz');
+        expect($unknown->status)->toBe(200)
+            ->and($unknown->headers['content-type'] ?? null)->toBe('text/plain; charset=utf-8')
+            ->and($unknown->headers['cache-control'] ?? null)->toBe('no-cache');
     });
 
     it('extra: the bare API prefix redirects with 308 and an empty body, as webclient.py:43 does', function (): void {

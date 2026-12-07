@@ -9,6 +9,7 @@ use App\Http\CacheControlBag;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Mime\MimeTypes;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -56,10 +57,15 @@ final readonly class WebShellController
             throw new NotFoundHttpException('Not Found');
         }
 
-        // Symfony needs the Mime component to guess the content type, which is
-        // not installed, so PHP's fileinfo answers it.
-        $contentType = mime_content_type($file);
-        $contentType = false === $contentType ? 'application/octet-stream' : $contentType;
+        // The type follows the file name, as Python's mimetypes module does for
+        // StaticFiles; libmagic alone classifies minified CSS as plain text,
+        // which browsers refuse together with nosniff. An unknown extension is
+        // plain text there too, and text types carry the charset.
+        $extension = \strtolower(\pathinfo($file, PATHINFO_EXTENSION));
+        $contentType = MimeTypes::getDefault()->getMimeTypes($extension)[0] ?? 'text/plain';
+        if (\str_starts_with($contentType, 'text/')) {
+            $contentType .= '; charset=utf-8';
+        }
         $response = new BinaryFileResponse($file, 200, ['Content-Type' => $contentType], public: false);
         // Vite names built files with an 8 character hash: they never change.
         $cacheControl = preg_match(self::HASHED_ASSET, '/'.$resource) === 1
