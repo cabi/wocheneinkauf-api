@@ -3,10 +3,11 @@
 # inside the containers.
 
 DDEV := ddev
+SOURCE ?= ../wocheneinkauf-api-docker
 
 .DEFAULT_GOAL := help
 
-.PHONY: help start stop restart logs ssh test test-prepare phpstan phpmd qa build install
+.PHONY: help start stop restart logs ssh test test-prepare phpstan phpmd qa coverage build install
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -45,5 +46,14 @@ phpmd: ## Run PHPMD
 qa: ## Run tests, PHPStan and PHPMD
 	$(DDEV) composer qa
 
+
+coverage: ## Map the Pest cases to the pytest functions (needs SOURCE=<python checkout>, default ../wocheneinkauf-api-docker)
+	@trap 'rm -rf var/source-tests' EXIT; \
+	if [ -d "$(SOURCE)/tests" ]; then \
+		rm -rf var/source-tests && cp -R "$(SOURCE)/tests" var/source-tests \
+			&& $(DDEV) exec php tools/test-coverage.php var/source-tests; \
+	else \
+		echo "$(SOURCE)/tests not found: SOURCE must point to the wocheneinkauf-api-docker checkout on the host" >&2; exit 2; \
+	fi
 build: ## Build the web client into app/web
 	$(DDEV) exec npm run build --prefix web

@@ -8,4 +8,6 @@ hooks:
     # the schema.
     - exec: >-
         mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS wocheneinkauf_test;
-        GRANT ALL PRIVILEGES ON wocheneinkauf_test.* TO 'db'@'%';"
+        GRANT ALL PRIVILEGES ON wocheneinkauf_test.* TO 'db'@'%';
+        CREATE DATABASE IF NOT EXISTS wek_tests_migration;
+        GRANT ALL PRIVILEGES ON wek_tests_migration.* TO 'db'@'%';"
