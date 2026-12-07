@@ -46,8 +46,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: production
-    # A pushed tag deploys. A manual run deploys only with the target "ftp".
-    if: github.event_name == 'push' || inputs.target != 'null'
+    # A pushed tag deploys. A manual run with the target "ftp" deploys too; the
+    # target "null" only prints both steps, so the job runs for every trigger.
     steps:
       - uses: actions/checkout@v7
 
@@ -120,7 +120,7 @@ jobs:
               echo '```'
               tools/trigger-migration.sh --dry-run
               echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee --append "$GITHUB_STEP_SUMMARY"
 
       - name: Install lftp
         if: github.event_name == 'push' || inputs.target == 'ftp'
