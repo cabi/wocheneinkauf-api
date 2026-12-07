@@ -22,6 +22,10 @@ FTP client and run the database migrations through an HTTP endpoint.
 - The document root points at the uploaded `public/` directory, not at the
   release root. Everything else in the release must lie outside the document
   root.
+  Keep `public/` free of other directories, above all of directories named
+  like API paths (`lists`, `items`, `bundles`, ...): Apache configurations
+  that redirect requests for existing directories (the ddev default does it)
+  answer such a request before `index.php` runs.
 - MariaDB 10.x or MySQL 8 with one empty database in `utf8mb4`. The database
   user needs the rights to create and alter tables, because the migrations
   create the schema.
@@ -152,6 +156,19 @@ The release takes `DATABASE_URL` from `.env.local.php`. The staging project
 sets the environment variable `DATABASE_URL` to its own database, and an
 environment variable wins over the file, so the configured database is never
 touched. The numbers in section 1 come from this project.
+
+The workflow tests run against this server too: `make test-e2e` runs them
+from the main container (see the README). The suite creates 10 lists, the
+creation limit of one hour, so run it on a fresh staging database or empty
+the buckets first:
+`ddev exec -p wocheneinkauf-api-stage -s db mysql -uroot -proot db -e "TRUNCATE rate_buckets"`.
+
+To check the rate limit across the php-fpm workers, add
+`WOCHENEINKAUF_RATE_WRITES_PER_MINUTE=3` to the `web_environment` list of
+`var/stage/.ddev/config.yaml`, restart the project
+(`ddev restart -p wocheneinkauf-api-stage`) and run
+`make test-e2e E2E_WRITE_LIMIT=3`: exactly 3 of 8 parallel writes must pass.
+Copy `deploy/stage/config.yaml` back afterwards.
 
 ## 4. Upload
 
