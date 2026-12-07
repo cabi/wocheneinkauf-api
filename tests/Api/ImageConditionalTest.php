@@ -63,6 +63,8 @@ describe('app/main.py get_image', function (): void {
 
         $etag = $full->headers['etag'] ?? null;
         $lastModified = $full->headers['last-modified'] ?? null;
+        // Date is the answer's wall-clock time and may differ by a second between two requests.
+        $stable = static fn (array $headers): array => \array_diff_key($headers, ['date' => '']);
         ApiTestCase::assertIsString($etag);
         ApiTestCase::assertIsString($lastModified);
         foreach ([
@@ -75,7 +77,7 @@ describe('app/main.py get_image', function (): void {
 
             expect($response->status)->toBe(200)
                 ->and($response->raw)->toBe(ApiTestCase::JPEG)
-                ->and($response->headers)->toEqual($full->headers);
+                ->and($stable($response->headers))->toEqual($stable($full->headers));
         }
     });
 
