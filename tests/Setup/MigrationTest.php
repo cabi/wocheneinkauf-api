@@ -41,9 +41,13 @@ use PHPMD\Rule\Design\TooManyPublicMethods;
  * - pending(): int is the number of not-yet-executed migrations.
  * - isCurrent(): bool is pending() === 0.
  *
- * The tests use their own empty database, opened with a plain DBAL connection.
- * The ddev post-start hook (.ddev/config.test-database.yaml) creates and grants
- * that database on every start; without the hook run:
+ * The tests use their own empty database, wek_tests_migration, opened with a
+ * plain DBAL connection. Its parameters come from DATABASE_URL of the test
+ * run, the variable tests/ApiTestCase.php opens its connections with, with
+ * the database name replaced. The ddev post-start hook
+ * (.ddev/config.test-database.yaml) creates and grants that database to the
+ * ddev user on every start; CI connects as root, and the database service of
+ * .github/workflows/build.yml creates it. Without the hook run:
  *
  *   ddev mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS wek_tests_migration; GRANT ALL PRIVILEGES ON wek_tests_migration.* TO 'db'@'%';"
  *
@@ -58,7 +62,10 @@ use PHPMD\Rule\Design\TooManyPublicMethods;
 final class MigrationTestHelpers
 {
     public const DATABASE = 'wek_tests_migration';
-    public const DSN = 'mysql://db:db@db:3306/wek_tests_migration?serverVersion=10.11.19-MariaDB&charset=utf8mb4';
+
+    /** For a run without DATABASE_URL at all: the user, password and host of the ddev setup. */
+    private const FALLBACK_DATABASE_URL = 'mysql://db:db@db:3306/wek_tests_migration?serverVersion=10.11.19-MariaDB&charset=utf8mb4';
+
     public const CREATE_DATABASE = 'ddev mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS wek_tests_migration; GRANT ALL PRIVILEGES ON wek_tests_migration.* TO \'db\'@\'%\';"';
 
     private static ?Connection $connection = null;
@@ -67,10 +74,27 @@ final class MigrationTestHelpers
     public static function connection(): Connection
     {
         if (self::$connection === null) {
-            self::$connection = DriverManager::getConnection((new DsnParser(['mysql' => 'pdo_mysql']))->parse(self::DSN));
+            self::$connection = DriverManager::getConnection(self::databaseParams());
         }
-
         return self::$connection;
+    }
+
+    /**
+     * The parameters of the test database: those of DATABASE_URL with the
+     * database name replaced. DATABASE_URL is read the way tests/ApiTestCase.php
+     * reads it, in $_ENV first and $_SERVER second.
+     *
+     * @phpstan-import-type Params from \Doctrine\DBAL\DriverManager
+     *
+     * @phpstan-return Params
+     */
+    private static function databaseParams(): array
+    {
+        $url = $_ENV['DATABASE_URL'] ?? $_SERVER['DATABASE_URL'] ?? null;
+        $params = (new DsnParser(['mysql' => 'pdo_mysql']))->parse(is_string($url) && $url !== '' ? $url : self::FALLBACK_DATABASE_URL);
+        $params['dbname'] = self::DATABASE;
+
+        return $params;
     }
 
     /** Closes the connection to the test database. */
