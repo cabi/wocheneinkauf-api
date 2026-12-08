@@ -261,11 +261,16 @@ of the full build and writes nothing else.
 
 ### The upload window
 
-The pipeline uploads into one directory, `FTP_REMOTE_DIR`, and replaces its
-files. That is the installation of section 5 whose document root does not
-change. When every release gets its own directory and the document root has to
-be switched (section 5), upload by hand: the workflow runs the migration right
-after the upload and would reach the previous release.
+The pipeline uploads into one directory, `FTP_REMOTE_DIR`, and replaces the
+top-level entries of the release there: every directory of the release is
+mirrored into a directory of the same name, every file is put. Everything else
+in `FTP_REMOTE_DIR` stays, for example `logs/` or `.well-known/`, so
+`FTP_REMOTE_DIR` can be the root of the FTP account when the document root
+points there. Entries of an earlier release that the new release no longer has
+stay as well; remove them by hand. That is the installation of section 5 whose
+document root does not change. When every release gets its own directory and
+the document root has to be switched (section 5), upload by hand: the workflow
+runs the migration right after the upload and would reach the previous release.
 
 The upload takes minutes, depending on the FTP connection. While it runs, the
 installation holds a mixture of old and new files, and requests can fail.
@@ -445,18 +450,22 @@ Optional, scripted with [lftp](https://lftp.yar.ru/). It speaks FTPS
 prompt). Create the target directory before the upload:
 
 ```sh
-lftp -u USER,PASSWORD ftps://HOST -e "mirror -R --delete --exclude var/cache/ --exclude var/images/ --exclude var/log/ var/release /INSTALLATION_DIR/releases/2026-12-07; quit"
+lftp -u USER,PASSWORD ftps://HOST -e "mirror -R --delete --upload-older --exclude var/cache/ --exclude var/images/ --exclude var/log/ var/release /INSTALLATION_DIR/releases/2026-12-07; quit"
 ```
 
-The command has no `--only-newer`: with it, lftp transfers only files that are
-newer than their copy on the server, so a file that the release reverted to an
-older version would keep its wrong copy on the server. The excludes keep a
-server's photos, cache and logs out of the mirror, so `--delete` does not
-remove them when the target is the directory of a running release.
+The command has `--upload-older` and no `--only-newer`: lftp transfers every
+file whose copy on the server has another size or another modification time.
+Without `--upload-older`, it would keep the copy of a file that the release
+reverted to an older version when both have the same size. With
+`--only-newer`, it would keep every older file. The excludes keep a server's
+photos, cache and logs out of the mirror, so `--delete` does not remove them
+when the target is the directory of a running release.
 
-Optional, scripted: [tools/deploy-ftp.sh](../tools/deploy-ftp.sh) runs the same
-mirror command. The connection data comes from the environment: `FTP_HOST`,
-`FTP_USER`, `FTP_PASSWORD`, and optionally `FTP_REMOTE_DIR` (default `/`) and
+Optional, scripted: [tools/deploy-ftp.sh](../tools/deploy-ftp.sh) runs the
+mirror once per top-level entry of the release, so everything else in the
+target directory stays (section 4, "The upload window"). The connection data
+comes from the environment: `FTP_HOST`, `FTP_USER`, `FTP_PASSWORD`, and
+optionally `FTP_REMOTE_DIR` (default `/`, the root of the FTP account) and
 `RELEASE_DIR` (default `var/release`). lftp reads the password from the
 environment, so the password is not on the command line. The script stops with
 an error after about half a minute when the server is unreachable. After the

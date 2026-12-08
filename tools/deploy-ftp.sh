@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Uploads a release to the server with lftp. The mirror command is the one from
+# Uploads a release to the server with lftp. The mirror commands are the ones from
 # docs/08-deployment.md, section "Upload by hand".
 #
 # Usage: tools/deploy-ftp.sh [--dry-run]
@@ -15,12 +15,16 @@
 #                    directory that holds public/, config/ and app/. Default /.
 #   RELEASE_DIR      optional. The release to upload, default var/release.
 #
-# The upload replaces the files in FTP_REMOTE_DIR, so the directory is usually
-# the one the document root points into. After the upload, the script deletes
-# var/cache/prod there: the compiled cache belongs to the files of the previous
-# release. The first request builds the cache again.
-# --dry-run prints the command and the number and size of the files, without
-# connecting. The script needs lftp for a real run and GNU find in both cases.
+# The upload replaces the top-level entries of the release in FTP_REMOTE_DIR:
+# every directory is mirrored with --delete, every file is put. Everything else
+# in FTP_REMOTE_DIR stays, such as logs/ or .well-known/, so FTP_REMOTE_DIR can
+# be the root of the FTP account. Top-level entries of an earlier release that
+# the new release no longer has stay as well: remove them by hand. After the
+# upload, the script deletes var/cache/prod there, because the compiled cache
+# belongs to the files of the previous release. The first request builds the
+# cache again.
+# --dry-run prints the command list with the file count and size, without
+# connecting. A real run needs lftp, both need GNU find.
 #
 # Exit codes: 0 success, 1 on any error.
 
@@ -38,19 +42,30 @@ fail() {
     exit 1
 }
 
-for argument in "$@"; do
-    case "$argument" in
+# lftp splits the -e argument at semicolons, and a double quote ends a quoted
+# path, so backslashes and double quotes in the paths need an escape.
+escape() {
+    local text=$1
+    text=${text//\\/\\\\}
+    printf '%s' "${text//\"/\\\"}"
+}
+
+while (($#)); do
+    case $1 in
         --dry-run) dry_run=true ;;
         -h | --help)
             usage
             exit 0
             ;;
-        *) fail "unknown argument \"$argument\". See $name --help." ;;
+        *)
+            fail "unknown argument \"$1\". See $name --help."
+            ;;
     esac
+    shift
 done
 
 for variable in FTP_HOST FTP_USER FTP_PASSWORD; do
-    if [[ -z "${!variable:-}" ]]; then
+    if [[ -z ${!variable:-} ]]; then
         fail "$variable is not set. See $name --help."
     fi
 done
@@ -59,45 +74,80 @@ host=$FTP_HOST
 if [[ $host != *://* ]]; then
     host="ftp://$host"
 fi
-case "$host" in
+case $host in
     ftp://* | ftps://* | sftp://*) ;;
     *) fail "FTP_HOST must start with ftp://, ftps:// or sftp://." ;;
 esac
 
 remote_dir=${FTP_REMOTE_DIR:-/}
+# Paths are joined with the installation directory without its trailing slashes.
+# The root keeps its slash for put -O.
+remote_root=$(printf '%s' "$remote_dir" | sed -E 's|^//+|/|; s|/+$||')
+base=${remote_root:-/}
 release_dir=${RELEASE_DIR:-var/release}
 release_dir=${release_dir%/}
 if [[ ! -d $release_dir ]]; then
     fail "RELEASE_DIR is not a directory: $release_dir. Build the release first, see docs/08-deployment.md, section \"Build the release\"."
 fi
 
+# The top-level entries of the release, dotfiles included, in name order.
+shopt -s nullglob dotglob
+entries=("$release_dir"/*)
+if ((${#entries[@]} == 0)); then
+    fail "RELEASE_DIR is empty: $release_dir. Build the release first, see docs/08-deployment.md, section \"Build the release\"."
+fi
+for entry in "${entries[@]}"; do
+    if [[ ! -d $entry && ! -f $entry ]]; then
+        fail "RELEASE_DIR has an entry that is neither a file nor a directory: $entry."
+    fi
+done
+
 # Timeouts and retries are short so that an unreachable server fails the job in
 # about half a minute instead of lftp's default of 5 minutes per attempt.
-settings=(
-    'set cmd:fail-exit yes'
-    'set net:timeout 30'
-    'set net:max-retries 3'
-    'set net:reconnect-interval-base 5'
-    'set net:reconnect-interval-max 30'
-    'set xfer:timeout 5m'
-    'set sftp:auto-confirm yes'
-)
-# lftp splits the -e argument at semicolons, and a double quote ends a quoted
-# path, so backslashes and double quotes in the paths need an escape.
-escape() {
-    local text=$1
-    text=${text//\\/\\\\}
-    printf '%s' "${text//\"/\\\"}"
-}
-mirror="mirror -R --delete --exclude var/cache/ --exclude var/images/ --exclude var/log/ -- \"$(escape "$release_dir")\" \"$(escape "$remote_dir")\""
-# The cache goes after the upload, so that the previous release keeps its cache
-# while its files are replaced.
-remove_cache="rm -rf \"$(escape "$remote_dir")/var/cache/prod\""
-commands=()
-for setting in "${settings[@]}"; do
-    commands+=("$setting")
+settings=('set net:timeout 30' 'set net:max-retries 3' 'set net:reconnect-interval-base 5' 'set net:reconnect-interval-max 30' 'set xfer:timeout 5m' 'set sftp:auto-confirm yes')
+
+# The listing of the installation directory comes first, before a failed command
+# stops lftp: the listing of an empty or of a missing directory must not fail
+# the upload. The log shows what else is there.
+commands=("${settings[@]}" "cls -1 -a \"$(escape "$remote_dir")\"" 'set cmd:fail-exit yes')
+
+# lftp matches an exclude pattern against the path below the mirrored directory,
+# as a regular expression that may match anywhere, with a slash after the name
+# of a directory. The anchored patterns name exactly the three directories. They
+# belong to the mirror of var alone: on a mirror from the release root the paths
+# read var/cache/ and so on, and the patterns would not match.
+#
+# Without --upload-older, lftp skips a file that is older than its copy on the
+# server and has the same size, whatever its content. A release can hold such
+# files, for example the vendor/ files, and a rollback uploads older files on
+# purpose. Files with the same size and the same modification time are still
+# skipped, as with every mirror.
+for entry in "${entries[@]}"; do
+    if [[ -d $entry ]]; then
+        entry=${entry##*/}
+        mirror='mirror -R --delete --upload-older'
+        if [[ $entry == var ]]; then
+            mirror+=" --exclude '^cache/$' --exclude '^images/$' --exclude '^log/$'"
+        fi
+        commands+=("$mirror -- \"$(escape "$release_dir/$entry")\" \"$(escape "$remote_root/$entry")\"")
+    fi
 done
-commands+=("$mirror" "$remove_cache" 'quit')
+
+# A missing installation directory is created by the first mirror, so the
+# directories go first and the files land in a directory that exists.
+for entry in "${entries[@]}"; do
+    if [[ -f $entry ]]; then
+        commands+=("put -O \"$(escape "$base")\" \"$(escape "$entry")\"")
+    fi
+done
+
+# A copy of the release can lose the mode of the env file, and lftp copies the
+# local mode to the server, so the mode is set here and there.
+if [[ -f $release_dir/.env.local.php ]]; then
+    chmod 600 "$release_dir/.env.local.php"
+    commands+=("chmod 600 \"$(escape "$remote_root")/.env.local.php\"")
+fi
+commands+=("rm -rf \"$(escape "$remote_root")/var/cache/prod\"" 'quit')
 
 if [[ $dry_run == true ]]; then
     printf 'Dry run: nothing is uploaded.\n'
@@ -105,21 +155,13 @@ if [[ $dry_run == true ]]; then
     for command in "${commands[@]}"; do
         printf '      %s\n' "$command"
     done
-    find "$release_dir" -type f \
-        ! -path '*/var/cache/*' ! -path '*/var/images/*' ! -path '*/var/log/*' -printf '%s\n' |
-        awk '{ total += $1; files++ } END { printf "  Upload: %d files, %.1f MB from %s to %s\n", files, total / 1048576, release_dir, remote_dir }' \
-            release_dir="$release_dir" remote_dir="$remote_dir"
+    find "$release_dir" \( -path "$release_dir/var/cache/*" -o -path "$release_dir/var/images/*" -o -path "$release_dir/var/log/*" \) -prune -o -type f -printf '%s\n' |
+        awk '{ total += $1; files++ } END { printf "  Upload: %d files, %.1f MB from %s to %s\n", files, total / 1048576, release_dir, remote_dir }' release_dir="$release_dir" remote_dir="$remote_dir"
     exit 0
 fi
 
 if ! command -v lftp >/dev/null; then
     fail "lftp is not installed. On Debian and Ubuntu: apt-get install -y lftp"
-fi
-
-# build-release.php writes the env file with mode 0600. A copy of the release can
-# lose that mode, and lftp copies the local mode to the server, so set it again.
-if [[ -f $release_dir/.env.local.php ]]; then
-    chmod 600 "$release_dir/.env.local.php"
 fi
 
 lftp_commands=${commands[0]}
@@ -128,5 +170,4 @@ for command in "${commands[@]:1}"; do
 done
 LFTP_PASSWORD=$FTP_PASSWORD lftp --env-password -u "$FTP_USER" "$host" -e "$lftp_commands" </dev/null ||
     fail "the upload failed. See the lftp output above."
-
 printf 'Uploaded %s to %s.\n' "$release_dir" "$remote_dir"
