@@ -23,6 +23,7 @@ WEB_PASSWORD_HASH = $(shell sed -n "s/^    public const HASH = '\(.*\)';$$/\1/p"
 E2E_URL ?= $(STAGE_URL)
 E2E_WRITE_LIMIT ?=
 E2E_FILTER ?= ## optional --filter for the workflow tests (for example parallel)
+UNPACK ?= ## 1 adds the archive deployment of tests/E2E/UnpackWorkflowTest.php: it replaces the release of the stage
 
 .DEFAULT_GOAL := help
 
@@ -53,9 +54,9 @@ install: ## Install PHP and frontend dependencies
 test: ## Create the test database and run the test suite (Pest)
 	$(DDEV) composer test
 
-test-e2e: ## Workflow tests over HTTP against a running server (E2E_URL, default: the staging project; WEB_PASSWORD=1 when the stage asks for the password)
+test-e2e: ## Workflow tests over HTTP against a running server (E2E_URL, default: the staging project; WEB_PASSWORD=$$DHU1H16X8QXQ$$ when the stage asks for the password; UNPACK=1 adds the archive deployment against the stage, which replaces its release)
 	@token=$$(sed -n 's/^WOCHENEINKAUF_SETUP_TOKEN=//p' deploy/.env.production.local | sed -E "s/^(['\"])(.*)\1$$/\2/"); \
-	$(DDEV) exec "WOCHENEINKAUF_E2E_URL='$(E2E_URL)' WOCHENEINKAUF_E2E_TOKEN='$$token' WOCHENEINKAUF_E2E_WRITE_LIMIT='$(E2E_WRITE_LIMIT)'$(if $(PASSWORD_ON), E2E_WEB_PASSWORD='$(WEB_PASSWORD)') vendor/bin/pest --group e2e$(if $(E2E_FILTER), --filter '$(E2E_FILTER)',)"
+	$(DDEV) exec "WOCHENEINKAUF_E2E_URL='$(E2E_URL)' WOCHENEINKAUF_E2E_TOKEN='$$token' WOCHENEINKAUF_E2E_WRITE_LIMIT='$(E2E_WRITE_LIMIT)' E2E_UNPACK='$(UNPACK)'$(if $(PASSWORD_ON), E2E_WEB_PASSWORD='$$H8S05K8I8B3U:U$$') vendor/bin/pest --group e2e$(if $(E2E_FILTER), --filter '$(E2E_FILTER)',)"
 
 test-prepare: ## Create the test database
 	$(DDEV) composer test:prepare

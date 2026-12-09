@@ -11,8 +11,9 @@ directory, the built web client and the configuration compiled into
 - by hand: `make release` builds the directory on your machine, you upload it
   with an SFTP or FTPS client (section 5) and run the database migrations
   through an HTTP endpoint (section 6);
-- with GitHub Actions: a pushed tag builds the release, uploads it and runs the
-  migration (section 4).
+- with GitHub Actions: a pushed tag builds the release, uploads it as one
+  archive together with a script that switches it in on the server, and runs
+  the migration (section 4).
 
 Both ways need the configuration of section 2 and use the same scripts in
 `tools/`.
@@ -147,10 +148,13 @@ Three settings matter on small hosting packages:
   section 1).
 - `WOCHENEINKAUF_IMAGES` (default `%kernel.project_dir%/var/images`): the
   directory must lie outside the document root. The build refuses a path
-  inside `public/`. When every release gets its own directory on the server
-  (section 5), point it to a directory outside the release directories, for
-  example `/INSTALLATION_DIR/images`: the photos are then still found after
-  the switch to the new release.
+  inside `public/`, and inside `app/`, `bin/`, `config/`, `src/` and
+  `vendor/`: a deployment replaces these directories as a whole (section 4).
+  When every release gets its own directory on the server (section 5), point
+  it to a directory outside the release directories, for example
+  `/INSTALLATION_DIR/images`: the photos are then still found after the
+  switch to the new release. The default works for a deployment that replaces
+  the entries of one directory, because `var/` stays.
 
 ## 3. Build the release
 
@@ -240,6 +244,12 @@ test-e2e WEB_PASSWORD=1` then runs the tests of the password
 (`tests/E2E/WebPasswordTest.php`) as well; without the variable they are
 skipped.
 
+`make test-e2e UNPACK=1` runs the archive deployment of the pipeline against
+the stage as well (`tests/E2E/UnpackWorkflowTest.php`): it packs the release
+of the stage, puts the archive and the script into the stage directory,
+switches the release in over HTTPS, rolls back and deploys again. The stage
+ends with its own release.
+
 The release takes `DATABASE_URL` from `.env.local.php`. The staging project
 sets the environment variable `DATABASE_URL` to its own database, and an
 environment variable wins over the file, so the configured database is never
@@ -264,15 +274,18 @@ must pass. Copy `deploy/stage/config.yaml` back afterwards.
 GitHub Actions runs three workflows on the repository
 [cabi/wocheneinkauf-api](https://github.com/cabi/wocheneinkauf-api). They call
 the same scripts as the sections below: `tools/build-release.php` builds the
-release, `tools/deploy-ftp.sh` uploads it and `tools/trigger-migration.sh` runs
-the migration.
+the same scripts as the sections below: `tools/build-release.php` builds the
+release, `tools/deploy-ftp.sh` uploads the archive and the script,
+`tools/unpack.php` switches the release in on the server and
+`tools/trigger-migration.sh` runs the migration.
 
 | Workflow | Runs | What it does |
 | --- | --- | --- |
 | `ci.yml` | on every push to a branch and on every pull request | calls `build.yml` for the environment `test`: the tests and a release built with dummy values, so no secret is needed |
-| `deploy.yml` | on every pushed tag `v…` | calls `build.yml` for the environment `production`, writes `.env.local.php` from the secrets, uploads the release and runs the migration |
-| `deploy.yml` | started by hand with the target `null` | builds the release and prints the upload and the migration with `--dry-run` in the job summary, without touching the server |
+| `deploy.yml` | on every pushed tag `v…` | calls `build.yml` for the environment `production`, writes `.env.local.php` from the secrets, packs the release into one archive, uploads the archive and the script that switches it in, and runs the migration |
+| `deploy.yml` | started by hand with the target `null` | builds the release and prints the upload, the request of the unpack script and the migration in the job summary, without touching the server |
 | `deploy.yml` | started by hand with the target `ftp` | the same as a pushed tag |
+| `deploy.yml` | started by hand with the target `rollback` | uploads the unpack script alone and calls it: it switches the previous release back in. Without the build and without the migration (section 8) |
 | `build.yml` | only called by the two workflows above | runs the tests against a MariaDB 10.11, then builds the release, removes `.env.local.php` and keeps the release for 7 days as the artifact `release` |
 
 The test group `e2e` needs a running server and does not run on GitHub. It runs
@@ -287,29 +300,57 @@ configured, the password file of the web client (see below).
 
 ### The upload window
 
-The pipeline uploads into one directory, `FTP_REMOTE_DIR`, and replaces the
-top-level entries of the release there: every directory of the release is
-mirrored into a directory of the same name, every file is put. Everything else
-in `FTP_REMOTE_DIR` stays, for example `logs/` or `.well-known/`, so
-`FTP_REMOTE_DIR` can be the root of the FTP account when the document root
-points there. Entries of an earlier release that the new release no longer has
-stay as well; remove them by hand. That is the installation of section 5 whose
-document root does not change. When every release gets its own directory and
-document root has to be switched (section 5), upload by hand: the workflow
-runs the migration right after the upload and would reach the previous release.
-The order within the upload matters as well: the directories are mirrored
-first, `public/` as the last one, then the files are put. The password file
-of the web client (section 4) is put right before `public/`, because its
-`.htaccess` refers to the file and Apache answers `500` while it is missing.
+The pipeline uploads two files into `FTP_REMOTE_DIR`: the archive
+`release.zip` and the script `public/unpack-<32 hex>.php`, a copy of
+[tools/unpack.php](../tools/unpack.php) with the hash of the deployment token
+and the checksum of the archive filled in. It then calls the script over
+HTTPS. The script checks the token and the checksum, extracts the archive
+into `.release-new` and replaces the top-level entries of the installation
+one by one: `app/`, `bin/`, `config/`, `src/` and `vendor/` first, then the
+files in the root (`.env.local.php`, `.htaccess`, `.htpasswd` when the web
+client has a password, `composer.json`, `composer.lock`, `LICENSE`,
+`RELEASE`), then `public/` as the last one. A directory or a file of the
+earlier release that the new release no longer has is moved away as well.
+Everything else in `FTP_REMOTE_DIR` stays, for example `logs/` or
+`.well-known/`, so `FTP_REMOTE_DIR` can be the root of the FTP account when
+the document root points at its `public/`.
+`public/` is the document root and is never renamed or replaced as a whole:
+the script swaps its entries one by one, so Apache keeps serving from it.
+`var/` stays where it is, with the photos, the logs and the cache: the script
+only copies the `.htaccess` files of the archive over the existing ones. That
+is the installation of section 5 whose document root does not change. When
+every release gets its own directory and the document root has to be switched
+(section 5), upload by hand: the workflow replaces the entries of one
+directory and runs the migration right after the switch.
 
-The upload takes minutes, depending on the FTP connection. While it runs, the
-installation holds a mixture of old and new files, and requests can fail.
-Deploy at a quiet time. When the release brings a new migration, API requests
-answer `503 {"detail": "schema_outdated"}` from the end of the upload until the
+The previous release moves to `.release-old`: its directories and root files
+whole, and a copy of every file it had in `public/`. Only the files a release
+owns are moved, that is `.env.local.php`, `.htaccess`, `.htpasswd`,
+`composer.json`, `composer.lock`, `LICENSE` and `RELEASE`; any other file in
+the root stays. One previous release is kept; the next deployment removes it.
+The lock file `.release.lock` keeps a second deployment out while one runs:
+the script answers `409 {"detail": "another deployment is running"}`. The
+file stays and is empty.
+
+The archive is about 5 MB. The upload of the two files takes about a minute,
+where the upload of some 3,000 single files took 99 minutes, and the switch
+takes well under a second. A request that arrives during the switch can
+answer `404` or `500` once. When the release brings a new migration, API
+requests answer `503 {"detail": "schema_outdated"}` from the switch until the
 migration step has run, because the application refuses to serve data on a
 schema that is not current. The web shell and the migration endpoint stay
 available. Without a new migration, the API answers again right after the
-upload. The first request then builds the cache (see "Cut a release").
+switch. The first request then builds the cache (see "Cut a release").
+
+The switch is the step that can fail half way. The script then stops, leaves
+`.release-old` as it is and answers `500` with a `step` that names the failed
+operation. Start the workflow Deploy with the target `rollback` (section 8):
+it puts the previous release back. The script deletes itself after every
+request that carried the right token. A run that fails before that request
+leaves `release.zip` and `public/unpack-*.php` on the server: the last step
+of the workflow removes both, and when that fails too, remove them by hand
+over FTPS. The next deployment overwrites a leftover archive and removes a
+leftover `.release-new` by itself.
 
 ### Secrets and variables
 
@@ -327,6 +368,7 @@ server.
 | `FTP_USER` | the user name of the FTP account |
 | `FTP_PASSWORD` | the password of the FTP account |
 | `WOCHENEINKAUF_HTPASSWD` | optional: the content of the password file of the web client, one line `USER:HASH` per user from `docker run --rm httpd:2.4-alpine htpasswd -nbBC 10 USER PASSWORD`. The password is on when `WOCHENEINKAUF_HTPASSWD_FILE` is set as well ("Password for the web client") |
+| `WOCHENEINKAUF_DEPLOY_TOKEN` | at least 32 random characters, from the same command or `openssl rand -hex 32`. The unpack script on the server (section 4, "The upload window") accepts only a request with this token. The script holds the hash of the token, not the token |
 
 The variables are optional. An empty or missing variable keeps the value of
 `deploy/.env.production.local.example`. Every optional setting of the template
@@ -407,10 +449,13 @@ root with mode `644` and set `WOCHENEINKAUF_HTPASSWD_FILE` in
    ```
 
 3. Open the run of the workflow Deploy under Actions. The jobs test the
-   commit, build the release, upload it and run the migration. The deployment
-   job fails when `GET /healthz` does not answer `200` after the migration.
+   commit, build the release, upload the archive and the script, switch the
+   release in and run the migration. The deployment job fails when `GET
+   /healthz` does not answer `200` after the migration.
 
-Only one deployment runs at a time. A second tag waits for the first one.
+Only one deployment runs at a time. A second tag waits for the first one,
+and the unpack script refuses a request that reaches it while another
+deployment holds the lock (section 4, "The upload window").
 
 A release from the pipeline differs from a release built on your machine:
 
@@ -419,20 +464,22 @@ A release from the pipeline differs from a release built on your machine:
   again without the token and uploads `.env.local.php` alone: the setup endpoint
   answers `404` again as soon as the job has finished (section 6, step 6). Only
   a job that fails between the upload and that step leaves the token behind.
-- It has no warm cache. The upload script deletes `var/cache/prod` of the
-  previous release, and the first request after the upload builds the cache
+- It has no warm cache. The unpack script deletes `var/cache/prod` of the
+  previous release, and the first request after the switch builds the cache
   again, which takes a few seconds (section 7, step 4).
 
 ### Null deployment
 
 A manual run of Deploy with the target `null` (Actions, Deploy, Run workflow)
-builds the release with the production values and runs both scripts with
-`--dry-run`. The job summary of the job `deploy` lists the lftp commands with
-the password hidden, the number and size of the files, and the two requests of
-the migration with the token hidden. Nothing is uploaded and no migration runs.
+builds the release with the production values and prepares the unpack script.
+The job summary of the job `deploy` lists the lftp commands with the password
+hidden, the size of the archive, the request of the unpack script with the
+token hidden, and the two requests of the migration with the token hidden.
+Nothing is uploaded, no script runs and no migration runs.
 
 `tools/deploy-ftp.sh --dry-run` and `tools/trigger-migration.sh --dry-run`
-print the same on your machine. The variables are those of the tables above.
+print the upload and the migration on your machine. The variables are those of
+the tables above.
 
 ### Without the pipeline
 
@@ -513,7 +560,8 @@ When the hoster does not let you change the document root, upload into the
 directory of the running release instead. Requests that arrive during the
 upload can fail until `vendor/` and `src/` are complete, because the running
 application loads classes from both. Upload at a quiet time. The site is
-consistent again when the last file is there.
+consistent again when the last file is there. The way with the archive,
+described below, switches the release in one step instead.
 
 `var/cache`, `var/log` and `var/images` are empty in the release, and most FTP
 clients do not upload empty directories. The application creates a missing
@@ -529,36 +577,76 @@ hoster runs PHP as your FTP user (the usual FPM pool per account). When the
 hoster runs PHP as a different user, ask how PHP is meant to read your files
 before you widen the mode.
 
-Optional, scripted with [lftp](https://lftp.yar.ru/). It speaks explicit FTPS
-(`ftp://HOST`, port 21), implicit FTPS (`ftps://HOST`, port 990) and SFTP
-(`sftp://HOST`, with your SSH keys or a password prompt). The three `ftp:ssl-*`
-settings refuse a server without TLS and protect the data connection, which
-carries the env file. Create the target directory before the upload:
+### Upload as one archive
+
+The way of the pipeline (section 4, "The upload window") works by hand too.
+It is the better choice when the document root cannot change: the release is
+switched in one step instead of file by file. Nothing has to be installed on
+the server. You need the deployment token (`WOCHENEINKAUF_DEPLOY_TOKEN`,
+section 4) and `curl`.
+
+1. Pack the release and prepare the script. The name of the script is up to
+   you, `unpack-` followed by random hex digits, so that nobody else can call
+   it:
+
+   ```sh
+   cd var/release && zip -qr -y ../release.zip . && cd ../..
+   read -rs -p 'Deployment token: ' WOCHENEINKAUF_DEPLOY_TOKEN; echo
+   script="var/unpack-$(openssl rand -hex 16).php"
+   ddev exec "WOCHENEINKAUF_DEPLOY_TOKEN='$WOCHENEINKAUF_DEPLOY_TOKEN' php tools/prepare-unpack.php $script var/release.zip"
+   ```
+
+   `tools/prepare-unpack.php` copies `tools/unpack.php`, fills in the hash of
+   the token and the checksum of the archive, and prints the name of the
+   script. Without the archive path it prepares the script for a rollback
+   (section 8). The last command runs PHP in ddev, like every command of this
+   project. With PHP on your machine, put
+   `WOCHENEINKAUF_DEPLOY_TOKEN="$WOCHENEINKAUF_DEPLOY_TOKEN"` before `php`.
+2. Upload `var/release.zip` into the installation directory and the script
+   into its `public/` directory.
+3. Call the script and read its answer:
+
+   ```sh
+   printf '{"token":"%s","mode":"deploy"}' "$WOCHENEINKAUF_DEPLOY_TOKEN" \
+       | curl -sS --request POST --header 'Content-Type: application/json' -d @- \
+           https://YOUR_DOMAIN/$(basename "$script")
+   unset WOCHENEINKAUF_DEPLOY_TOKEN
+   ```
+
+   The token goes through the pipe: it is neither on the command line nor in
+   the history of the shell.
+
+   `{"ok":true,…}` reports the lines of the new `RELEASE` file and the entries
+   that were switched. Every other answer names the problem in `detail`. The
+   script deletes itself. Remove `release.zip` on the server.
+4. Run the migration as in section 6, step 3, and check `healthz`.
+
+For a rollback, prepare the script without the archive, upload it into
+`public/` and send `"mode":"rollback"`.
+
+Optional, scripted: [tools/deploy-ftp.sh](../tools/deploy-ftp.sh) uploads the
+two files with [lftp](https://lftp.yar.ru/), like the pipeline does. lftp
+speaks explicit FTPS (`ftp://HOST`, port 21), implicit FTPS (`ftps://HOST`,
+port 990) and SFTP (`sftp://HOST`, with your SSH keys or a password prompt).
+The three `ftp:ssl-*` settings refuse a server without TLS and protect the
+data connection, which carries the archive with the env file in it. The
+connection data comes from the environment: `FTP_HOST` with its scheme,
+`FTP_USER`, `FTP_PASSWORD`, and optionally `FTP_REMOTE_DIR` (default `/`, the
+root of the FTP account). lftp reads the password from the environment, so
+the password is not on the command line. The script stops with an error after
+about half a minute when the server is unreachable. lftp keeps the names of
+the local files, and the unpack script expects `release.zip` in the
+installation directory, so the archive must have that name:
 
 ```sh
-lftp -u USER,PASSWORD ftp://HOST -e "set ftp:ssl-force yes; set ftp:ssl-protect-data yes; set ftp:ssl-protect-list yes; mirror -R --delete --upload-older --exclude var/cache/ --exclude var/images/ --exclude var/log/ var/release /INSTALLATION_DIR/releases/2026-12-07; quit"
+tools/deploy-ftp.sh --archive var/release.zip var/unpack-….php
 ```
 
-The command has `--upload-older` and no `--only-newer`: lftp transfers every
-file whose copy on the server has another size or another modification time.
-Without `--upload-older`, it would keep the copy of a file that the release
-reverted to an older version when both have the same size. With
-`--only-newer`, it would keep every older file. The excludes keep a server's
-photos, cache and logs out of the mirror, so `--delete` does not remove them
-when the target is the directory of a running release.
-
-Optional, scripted: [tools/deploy-ftp.sh](../tools/deploy-ftp.sh) runs the
-mirror once per top-level entry of the release, so everything else in the
-target directory stays (section 4, "The upload window"). The connection data
-comes from the environment: `FTP_HOST` with its scheme, `FTP_USER`, `FTP_PASSWORD`, and
-optionally `FTP_REMOTE_DIR` (default `/`, the root of the FTP account) and
-`RELEASE_DIR` (default `var/release`). lftp reads the password from the
-environment, so the password is not on the command line. The script stops with
-an error after about half a minute when the server is unreachable. After the
-upload it deletes `var/cache/prod` in the target directory: the compiled cache
-belongs to the files of the previous release (section 7, step 4).
-`tools/deploy-ftp.sh --dry-run` prints the commands, the number of files and
-their size without connecting.
+`tools/deploy-ftp.sh --cleanup unpack-….php` removes the archive and the
+script on the server after a run that failed before the script could delete
+itself. `--dry-run` prints the commands and the size of the files without
+connecting. `--env-only` uploads `.env.local.php` alone (section 4, "Rotate a
+secret").
 
 ## 6. First setup
 
@@ -629,14 +717,17 @@ With GitHub Actions, steps 2 to 6 are one pushed tag (section 4).
 
 1. The release directory on the server stays as it is for the rollback
    (section 8). Rename `var/release` to `var/release-YYYY-MM-DD` before the
-   next build to keep the built directory on your machine too.
+   next build to keep the built directory on your machine too. A deployment
+   with the archive keeps the previous release in `.release-old` by itself.
 2. `make release` (and `make build` first when the web client changed).
 3. Upload into a fresh release directory and point the document root at its
-   `public/` directory, as in section 5.
+   `public/` directory, as in section 5, or switch it in as one archive
+   (section 5, "Upload as one archive").
 4. Nothing to delete: the new release directory has no `var/cache/prod` yet,
    the first request builds it. When you uploaded into the directory of the
    running release instead, delete `var/cache/prod` first: the compiled
-   container refers to the files of the previous release.
+   container refers to the files of the previous release. The unpack script
+   does that itself.
 5. Run `setup/migrate` again when the release notes announce a migration.
    Until then, the API answers `503 schema_outdated` and the web shell shows
    no data. Set the setup token for this step; the job clears it afterwards
@@ -656,9 +747,27 @@ be changed, upload the kept
 `var/release-YYYY-MM-DD` directory as in section 5 instead, delete
 `var/cache/prod` and check `healthz`.
 
-With the pipeline (section 4), start the workflow Deploy by hand on the
-previous tag with the target `ftp`. The run builds that version with the
-secrets that are set now, uploads it and runs its migrations.
+With the pipeline (section 4), start the workflow Deploy by hand with the
+target `rollback`. The run needs no build: it prepares the unpack script for
+a rollback, uploads it alone and calls it. The script puts the entries of
+`.release-old` back one by one, in the order of the deployment, moves what it
+replaces to `.release-failed` and removes both directories when it is done.
+After a deployment that stopped half way it puts back only what
+`.release-old` holds: the entries that deployment never moved are the
+previous release already and stay. `var/` stays. No migration runs and the
+setup token stays as the restored
+`.env.local.php` has it. The restored release has no warm cache: the rollback
+deletes `var/cache/prod` and the first request builds it again. By hand, the
+script prepared without an archive does the same (section 5, "Upload as one
+archive").
+
+A rollback needs the release from before the last deployment that switched
+one in: `.release-old` holds that release, and every deployment removes the
+one before it. When `.release-old` is gone, or when the release to undo
+brought a migration, deploy the previous tag again instead: start the
+workflow Deploy by hand on the previous tag with the target `ftp`. The run
+builds that version with the secrets that are set now, uploads it and runs
+its migrations.
 
 A rollback restores the code, not the database schema: the migrations only run
 forward. Roll back only to a release that needs no older schema, that is, a
@@ -754,6 +863,10 @@ the terminate phase fails the same way, so the body is printed twice.
 - Upload over SFTP or FTPS only (section 5): the upload carries
   `.env.local.php`, and a modified `index.php` or `vendor/` file runs on the
   server with your rights.
+- The unpack script (section 4) holds no secret: only the SHA-256 of the
+  deployment token and the checksum of the archive. Its name is random, and
+  it deletes itself after the request, so nobody can call it a second time.
+  Choose a random `WOCHENEINKAUF_DEPLOY_TOKEN` of at least 32 characters.
 - Back up the database with the hoster's tool and `var/images` with the FTP
   client. A new release never contains data, so a backup stays valid across
   an update.

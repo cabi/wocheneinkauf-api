@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 
-# Uploads a release to the server with lftp. The mirror commands are the ones from
-# docs/08-deployment.md, section "Upload by hand".
+# Uploads a release to the server with lftp, as one archive.
 #
-# Usage: tools/deploy-ftp.sh [--dry-run] [--env-only]
+# Usage: tools/deploy-ftp.sh [--dry-run] (--archive [<zip>] <script> | --cleanup <name> | --env-only)
 #
 # Environment:
 #   FTP_HOST         required, with a scheme: ftp://HOST for explicit FTPS on
@@ -15,26 +14,27 @@
 #                    appears on a command line.
 #   FTP_REMOTE_DIR   optional. The installation directory on the server, the
 #                    directory that holds public/, config/ and app/. Default /.
-#   RELEASE_DIR      optional. The release to upload, default var/release.
+#   RELEASE_DIR      optional. The built release, default var/release. Only
+#                    --env-only reads it.
 #
-# The password file of the web client (.htpasswd in the release root, written by
-# tools/build-release.php) is uploaded before public/, whose .htaccess refers to
-# it: Apache answers 500 for the web client while the file is missing. It gets
-# mode 644 on the server. --env-only uploads the env file alone.
+# --archive [<zip>] <script> uploads the release as one archive, together with
+# the prepared copy of tools/unpack.php that swaps it in (docs/08-deployment.md,
+# section "Deployment with GitHub Actions"). lftp keeps the local name of a
+# file, so the archive must be named release.zip and the script
+# unpack-<32 hex>.php: the unpack script reads release.zip next to the
+# installation and is called as public/<its name>. A rollback needs the script
+# alone, so the archive is left out.
 #
-# The upload replaces the top-level entries of the release in FTP_REMOTE_DIR:
-# every directory is mirrored with --delete, every file is put. Everything else
-# in FTP_REMOTE_DIR stays, such as logs/ or .well-known/, so FTP_REMOTE_DIR can
-# be the root of the FTP account. Top-level entries of an earlier release that
-# the new release no longer has stay as well: remove them by hand. After the
-# upload, the script deletes var/cache/prod there, because the compiled cache
-# belongs to the files of the previous release. The first request builds the
-# cache again.
-# --dry-run prints the command list with the file count and size, without
-# connecting. A real run needs lftp, both need GNU find.
-# --env-only uploads .env.local.php alone and leaves the compiled cache: the
-# pipeline uses it right after the migration, to replace the setup token by an
-# empty one.
+# --cleanup <name> removes release.zip and public/<name> again, after the
+# unpack script has run. A file that is already gone does not fail the run:
+# the script deletes itself after a successful run.
+#
+# --env-only uploads .env.local.php alone (docs/08-deployment.md, section 4):
+# the pipeline renders it without the setup token and replaces the file on the
+# server right after the migration. The compiled cache stays, a changed env
+# file takes effect with the next request.
+#
+# --dry-run prints the command list without connecting. A real run needs lftp.
 #
 # Exit codes: 0 success, 1 on any error.
 
@@ -42,7 +42,8 @@ set -euo pipefail
 
 name=${0##*/}
 dry_run=false
-env_only=false
+mode=
+values=()
 
 usage() {
     sed -n '3,/^set -euo/p' "$0" | sed '$d' | sed -E 's/^# ?//'
@@ -63,8 +64,22 @@ escape() {
 
 while (($#)); do
     case $1 in
-        --dry-run) dry_run=true ;;
-        --env-only) env_only=true ;;
+        --dry-run)
+            dry_run=true
+            shift
+            ;;
+        --archive | --cleanup | --env-only)
+            if [[ -n $mode ]]; then
+                fail "choose one of --archive, --cleanup or --env-only. See $name --help."
+            fi
+            mode=${1#--}
+            shift
+            values=()
+            while [[ -n ${1:-} && $1 != --* ]]; do
+                values+=("$1")
+                shift
+            done
+            ;;
         -h | --help)
             usage
             exit 0
@@ -73,8 +88,39 @@ while (($#)); do
             fail "unknown argument \"$1\". See $name --help."
             ;;
     esac
-    shift
 done
+
+archive=
+script=
+cleanup=
+case $mode in
+    archive)
+        if ((${#values[@]} == 2)); then
+            archive=${values[0]}
+            script=${values[1]}
+        elif ((${#values[@]} == 1)); then
+            script=${values[0]}
+        else
+            fail "--archive takes the script and, for a deployment, the archive before it: --archive [<zip>] <script>. See $name --help."
+        fi
+        for file in "${values[@]}"; do
+            if [[ ! -f $file ]]; then
+                fail "$file is not a file. Build and pack the release and prepare the script first, see docs/08-deployment.md."
+            fi
+        done
+        ;;
+    cleanup)
+        if ((${#values[@]} != 1)); then
+            fail "--cleanup takes the name of the script on the server: --cleanup <name>. See $name --help."
+        fi
+        cleanup=${values[0]}
+        ;;
+    env-only) ;;
+    *)
+        usage
+        fail "choose one of --archive, --cleanup or --env-only."
+        ;;
+esac
 
 for variable in FTP_HOST FTP_USER FTP_PASSWORD; do
     if [[ -z ${!variable:-} ]]; then
@@ -95,31 +141,14 @@ remote_root=$(printf '%s' "$remote_dir" | sed -E 's|^//+|/|; s|/+$||')
 base=${remote_root:-/}
 release_dir=${RELEASE_DIR:-var/release}
 release_dir=${release_dir%/}
-if [[ ! -d $release_dir ]]; then
-    fail "RELEASE_DIR is not a directory: $release_dir. Build the release first, see docs/08-deployment.md, section \"Build the release\"."
-fi
-
-# The top-level entries of the release, dotfiles included, in name order.
-shopt -s nullglob dotglob
-entries=("$release_dir"/*)
-# --env-only uploads the env file alone (docs/08-deployment.md, section 4):
-# the pipeline renders it without the setup token and replaces the file on the
-# server right after the migration. The compiled cache stays, a changed env
-# file takes effect with the next request.
-if [[ $env_only == true ]]; then
+if [[ $mode == env-only ]]; then
+    if [[ ! -d $release_dir ]]; then
+        fail "RELEASE_DIR is not a directory: $release_dir. Build the release first, see docs/08-deployment.md, section \"Build the release\"."
+    fi
     if [[ ! -f $release_dir/.env.local.php ]]; then
         fail "RELEASE_DIR has no .env.local.php: $release_dir. Build the release first."
     fi
-    entries=("$release_dir/.env.local.php")
 fi
-if ((${#entries[@]} == 0)); then
-    fail "RELEASE_DIR is empty: $release_dir. Build the release first, see docs/08-deployment.md, section \"Build the release\"."
-fi
-for entry in "${entries[@]}"; do
-    if [[ ! -d $entry && ! -f $entry ]]; then
-        fail "RELEASE_DIR has an entry that is neither a file nor a directory: $entry."
-    fi
-done
 
 # Timeouts and retries are short so that an unreachable server fails the job in
 # about half a minute instead of lftp's default of 5 minutes per attempt.
@@ -138,69 +167,50 @@ esac
 # The listing of the installation directory comes first, before a failed command
 # stops lftp: the listing of an empty or of a missing directory must not fail
 # the upload. The log shows what else is there.
-commands=("${settings[@]}" "cls -1 -a \"$(escape "$remote_dir")\"" 'set cmd:fail-exit yes')
-
-# lftp matches an exclude pattern against the path below the mirrored directory,
-# as a regular expression that may match anywhere, with a slash after the name
-# of a directory. The anchored patterns name exactly the three directories. They
-# belong to the mirror of var alone: on a mirror from the release root the paths
-# read var/cache/ and so on, and the patterns would not match.
-#
-# Without --upload-older, lftp skips a file that is older than its copy on the
-# server and has the same size, whatever its content. A release can hold such
-# files, for example the vendor/ files, and a rollback uploads older files on
-# purpose. Files with the same size and the same modification time are still
-# skipped, as with every mirror.
-#
-# Directories first, public/ as the last one. A missing installation directory
-# is created by the first mirror, so the files land in a directory that exists,
-# and public/, whose .htaccess refers to the password file of the web client, is
-# mirrored only after that file is in place.
-for entry in "${entries[@]}"; do
-    if [[ -d $entry && ${entry##*/} != public ]]; then
-        mirror='mirror -R --delete --upload-older -v'
-        if [[ ${entry##*/} == var ]]; then
-            mirror+=" --exclude '^cache/$' --exclude '^images/$' --exclude '^log/$'"
+commands=("${settings[@]}" "cls -1 -a \"$(escape "$remote_dir")\"")
+case $mode in
+    archive)
+        commands+=('set cmd:fail-exit yes')
+        if [[ -n $archive ]]; then
+            commands+=("put -O \"$(escape "$base")\" \"$(escape "$archive")\"")
         fi
-        commands+=("$mirror -- \"$(escape "$entry")\" \"$(escape "$remote_root/${entry##*/}")\"")
-    fi
-done
-if [[ $env_only == false && -d $release_dir/public ]]; then
-    if [[ -f $release_dir/.htpasswd ]]; then
-        chmod 644 "$release_dir/.htpasswd"
-        commands+=("put -O \"$(escape "$base")\" \"$(escape "$release_dir/.htpasswd")\"" "chmod 644 \"$(escape "$remote_root")/.htpasswd\"")
-    fi
-    commands+=("mirror -R --delete --upload-older -v -- \"$(escape "$release_dir/public")\" \"$(escape "$remote_root/public")\"")
-fi
-for entry in "${entries[@]}"; do
-    if [[ -f $entry && ${entry##*/} != .htpasswd ]]; then
-        commands+=("put -O \"$(escape "$base")\" \"$(escape "$entry")\"")
-    fi
-done
-
-# A copy of the release can lose the mode of the env file, and lftp copies the
-# local mode to the server, so the mode is set here and there.
-if [[ -f $release_dir/.env.local.php ]]; then
-    chmod 600 "$release_dir/.env.local.php"
-    commands+=("chmod 600 \"$(escape "$remote_root")/.env.local.php\"")
-fi
-if [[ $env_only == false ]]; then
-    commands+=("rm -rf \"$(escape "$remote_root")/var/cache/prod\"")
-fi
+        commands+=("put -O \"$(escape "$remote_root/public")\" \"$(escape "$script")\"")
+        ;;
+    cleanup)
+        # Without cmd:fail-exit, lftp goes on after a file that is already gone.
+        commands+=("rm \"$(escape "$remote_root")/release.zip\"" "rm \"$(escape "$remote_root")/public/$(escape "$cleanup")\"")
+        ;;
+    env-only)
+        # lftp copies the local mode to the server, and a copy of the release can
+        # lose the mode of the env file, so the mode is set here and there.
+        chmod 600 "$release_dir/.env.local.php"
+        commands+=('set cmd:fail-exit yes' "put -O \"$(escape "$base")\" \"$(escape "$release_dir/.env.local.php")\"" "chmod 600 \"$(escape "$remote_root")/.env.local.php\"")
+        ;;
+esac
 commands+=('quit')
 
 if [[ $dry_run == true ]]; then
-    printf 'Dry run: nothing is uploaded.\n'
-    printf '  LFTP_PASSWORD=****** lftp --env-password -u %q %q -e\n' "$FTP_USER" "$host"
+    printf 'Dry run: nothing is uploaded or removed.\n'
+    printf '  LFTP_PASSWORD=<password> lftp --env-password -u %q %q -e\n' "$FTP_USER" "$host"
     for command in "${commands[@]}"; do
         printf '      %s\n' "$command"
     done
-    if [[ $env_only == true ]]; then
-        printf '  Upload: .env.local.php to %s\n' "$remote_dir"
-    else
-        find "$release_dir" \( -path "$release_dir/var/cache/*" -o -path "$release_dir/var/images/*" -o -path "$release_dir/var/log/*" \) -prune -o -type f -printf '%s\n' |
-            awk '{ total += $1; files++ } END { printf "  Upload: %d files, %.1f MB from %s to %s\n", files, total / 1048576, release_dir, remote_dir }' release_dir="$release_dir" remote_dir="$remote_dir"
-    fi
+    case $mode in
+        archive)
+            if [[ -n $archive ]]; then
+                megabytes=$(awk -v bytes="$(wc -c <"$archive")" 'BEGIN { printf "%.1f", bytes / 1048576 }')
+                printf '  Upload: %s (%s MB) and %s to %s\n' "${archive##*/}" "$megabytes" "${script##*/}" "$remote_dir"
+            else
+                printf '  Upload: %s to %s/public\n' "${script##*/}" "$remote_dir"
+            fi
+            ;;
+        cleanup)
+            printf '  Remove: release.zip and public/%s on %s\n' "$cleanup" "$remote_dir"
+            ;;
+        env-only)
+            printf '  Upload: .env.local.php to %s\n' "$remote_dir"
+            ;;
+    esac
     exit 0
 fi
 
@@ -213,10 +223,25 @@ for command in "${commands[@]:1}"; do
     lftp_commands+="; $command"
 done
 # Every transferred file gets a line with the time, so that the log of the job
-# shows how far the upload is and how long the server takes for a file.
+# shows how long the server takes for the archive.
 LFTP_PASSWORD="$FTP_PASSWORD" lftp --env-password -u "$FTP_USER" "$host" -e "$lftp_commands" </dev/null 2>&1 |
     while IFS= read -r line; do
         printf '%s %s\n' "$(date -u +%H:%M:%S)" "$line"
     done ||
-    fail "the upload failed. See the lftp output above."
-printf 'Uploaded %s to %s.\n' "$release_dir" "$remote_dir"
+    fail "lftp failed. See its output above."
+
+case $mode in
+    archive)
+        if [[ -n $archive ]]; then
+            printf 'Uploaded %s and %s to %s.\n' "${archive##*/}" "${script##*/}" "$remote_dir"
+        else
+            printf 'Uploaded %s to %s/public.\n' "${script##*/}" "$remote_dir"
+        fi
+        ;;
+    cleanup)
+        printf 'Removed release.zip and public/%s on %s.\n' "$cleanup" "$remote_dir"
+        ;;
+    env-only)
+        printf 'Uploaded .env.local.php to %s.\n' "$remote_dir"
+        ;;
+esac

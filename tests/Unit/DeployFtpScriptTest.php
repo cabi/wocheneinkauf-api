@@ -4,129 +4,226 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Assert;
 
-/*
- * tools/deploy-ftp.sh --dry-run (docs/08-deployment.md, "Deployment with GitHub
- * Actions"): prints the command list for lftp without connecting. The order of
- * the commands matters while the upload runs, because every command changes
- * the installation on the server at once.
- */
-
-it('uploads the password file of the web client before public/', function (): void {
-    $release = ftpRelease(['app', 'public', 'vendor'], ['.env.local.php', '.htaccess', '.htpasswd', 'RELEASE']);
-
-    try {
-        $commands = ftpCommands($release);
-
-        $password = ftpPosition($commands, 'put -O "/" "'.$release.'/.htpasswd"');
-        $mode = ftpPosition($commands, 'chmod 644 "/.htpasswd"');
-        $public = ftpPosition($commands, 'mirror -R --delete --upload-older -v -- "'.$release.'/public" "/public"');
-        Assert::assertLessThan($public, $password, 'public/.htaccess refers to the password file: Apache answers 500 while it is missing');
-        Assert::assertSame($password + 1, $mode, 'the mode follows the upload directly');
-        Assert::assertCount(2, array_filter($commands, fn (string $command): bool => str_contains($command, '.htpasswd')), 'the file is uploaded once');
-    } finally {
-        ftpRemove($release);
-    }
-});
-
-it('mirrors public/ as the last directory', function (): void {
-    $release = ftpRelease(['app', 'public', 'var', 'vendor'], ['.env.local.php', 'RELEASE']);
-
-    try {
-        $commands = ftpCommands($release);
-
-        $mirrors = array_values(array_filter($commands, fn (string $command): bool => str_starts_with($command, 'mirror ')));
-        Assert::assertCount(4, $mirrors);
-        Assert::assertStringContainsString('/public" "/public"', $mirrors[3], 'the other directories come first: a missing installation directory exists before public/ needs the password file');
-        Assert::assertSame([], array_values(array_filter($commands, fn (string $command): bool => str_contains($command, '.htpasswd'))), 'no password file, no command for it');
-    } finally {
-        ftpRemove($release);
-    }
-});
-
-it('uploads the env file alone with --env-only', function (): void {
-    $release = ftpRelease(['public'], ['.env.local.php', '.htpasswd']);
-
-    try {
-        Assert::assertSame(
-            ['cls -1 -a "/"', 'put -O "/" "'.$release.'/.env.local.php"', 'chmod 600 "/.env.local.php"', 'quit'],
-            ftpCommands($release, ['--env-only']),
-        );
-    } finally {
-        ftpRemove($release);
-    }
-});
-
-/**
- * A release directory with the given directories and files, in the temporary
- * directory of the system.
- *
- * @param list<string> $directories
- * @param list<string> $files
- */
-function ftpRelease(array $directories, array $files): string
+function ftpDir(): string
 {
     $dir = sys_get_temp_dir().'/wek-deploy-ftp-'.bin2hex(random_bytes(4));
-    foreach ($directories as $directory) {
-        Assert::assertTrue(mkdir($dir.'/'.$directory, 0775, true), "the directory $directory of the test release is created");
-    }
-    foreach ($files as $file) {
-        Assert::assertNotFalse(file_put_contents($dir.'/'.$file, "x\n"), "the file $file of the test release is written");
+    mkdir($dir, 0777, true);
+
+    return $dir;
+}
+
+/**
+ * Writes files into a directory and returns it.
+ *
+ * @param array<string, string> $files
+ */
+function ftpFiles(string $dir, array $files): string
+{
+    foreach ($files as $name => $content) {
+        if (!is_dir(dirname("$dir/$name"))) {
+            mkdir(dirname("$dir/$name"), 0777, true);
+        }
+        file_put_contents("$dir/$name", $content);
     }
 
     return $dir;
 }
 
 /**
- * The command list of a dry run for the release, without the settings of lftp.
+ * Runs the script in a dry run and returns its output and exit code. The
+ * password is only in the environment of the process, never on its command
+ * line.
  *
- * @param list<string> $arguments further arguments of the script
- *
- * @return list<string>
+ * @param list<string> $arguments
+ * @param list<string> $environment
+ * @return array{output: string, code: int}
  */
-function ftpCommands(string $release, array $arguments = []): array
+function ftpDryRun(array $arguments, array $environment = []): array
 {
     $command = implode(' ', [
         'FTP_HOST=ftp://example.org',
         'FTP_USER=user',
         'FTP_PASSWORD=password',
         'FTP_REMOTE_DIR=/',
-        'RELEASE_DIR='.escapeshellarg($release),
+        ...$environment,
         escapeshellarg(dirname(__DIR__, 2).'/tools/deploy-ftp.sh'),
         '--dry-run',
-        ...$arguments,
+        ...array_map('escapeshellarg', $arguments),
     ]);
     $lines = [];
     exec($command.' 2>&1', $lines, $code);
-    Assert::assertSame(0, $code, implode("\n", $lines));
 
-    return array_values(array_map('trim', array_filter(
-        $lines,
-        fn (string $line): bool => str_starts_with($line, '      ') && !str_starts_with(trim($line), 'set '),
-    )));
+    return ['output' => implode("\n", $lines), 'code' => $code];
 }
 
 /**
- * The position of the command in the list; the whole list is printed when the
- * command is missing.
+ * Returns the lftp commands of a dry run, the set commands left out.
  *
- * @param list<string> $commands
+ * @param list<string> $arguments
+ * @param list<string> $environment
+ *
+ * @return list<string>
  */
-function ftpPosition(array $commands, string $command): int
+function ftpCommands(array $arguments, array $environment = []): array
 {
-    $position = array_search($command, $commands, true);
-    Assert::assertIsInt($position, "Missing command: $command\n".implode("\n", $commands));
+    $run = ftpDryRun($arguments, $environment);
+    Assert::assertSame(0, $run['code'], $run['output']);
+    $lines = array_filter(
+        explode("\n", $run['output']),
+        static fn (string $line): bool => str_starts_with($line, '      ') && !str_starts_with($line, '      set '),
+    );
 
-    return $position;
+    return array_map('trim', array_values($lines));
 }
 
-function ftpRemove(string $dir): void
+function ftpRemove(string $path): void
 {
-    $items = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-    foreach ($items as $item) {
-        if (!$item instanceof SplFileInfo) {
+    if (!is_dir($path)) {
+        unlink($path);
+
+        return;
+    }
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
+        if (!$file instanceof SplFileInfo) {
             continue;
         }
-        Assert::assertTrue($item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname()), "removed: {$item->getPathname()}");
+        if ($file->isDir()) {
+            rmdir($file->getPathname());
+            continue;
+        }
+        unlink($file->getPathname());
     }
-    Assert::assertTrue(rmdir($dir), "removed: $dir");
+    rmdir($path);
 }
+
+describe('deploy-ftp script', function (): void {
+    afterEach(function (): void {
+        $dirs = glob(sys_get_temp_dir().'/wek-deploy-ftp-*');
+        foreach (false === $dirs ? [] : $dirs as $dir) {
+            ftpRemove($dir);
+        }
+    });
+
+    it('uploads the archive and the unpack script with --archive', function (): void {
+        $dir = ftpFiles(ftpDir(), ['release.zip' => 'zip', 'unpack-abc.php' => '<?php']);
+
+        $commands = ftpCommands(['--archive', "$dir/release.zip", "$dir/unpack-abc.php"]);
+
+        expect($commands)->toBe([
+            'cls -1 -a "/"',
+            'put -O "/" "'.$dir.'/release.zip"',
+            'put -O "/public" "'.$dir.'/unpack-abc.php"',
+            'quit',
+        ]);
+    });
+
+    it('names the remote files by their local basename, also in a subdirectory of the server', function (): void {
+        $dir = ftpFiles(ftpDir(), ['release.zip' => 'zip', 'unpack-abc.php' => '<?php']);
+
+        $commands = ftpCommands(['--archive', "$dir/release.zip", "$dir/unpack-abc.php"], ['FTP_REMOTE_DIR=/www/project']);
+
+        expect($commands)->toBe([
+            'cls -1 -a "/www/project"',
+            'put -O "/www/project" "'.$dir.'/release.zip"',
+            'put -O "/www/project/public" "'.$dir.'/unpack-abc.php"',
+            'quit',
+        ]);
+    });
+
+    it('refuses --archive without a script and with a missing file', function (): void {
+        $dir = ftpFiles(ftpDir(), ['release.zip' => 'zip']);
+
+        $missing = ftpDryRun(['--archive', "$dir/release.zip", "$dir/missing.php"]);
+        $none = ftpDryRun(['--archive']);
+
+        expect($missing['code'])->toBe(1);
+        Assert::assertStringContainsString("$dir/missing.php is not a file", $missing['output']);
+        expect($none['code'])->toBe(1);
+        Assert::assertStringContainsString('--archive [<zip>] <script>', $none['output']);
+    });
+
+    it('uploads the script alone for a rollback', function (): void {
+        $dir = ftpFiles(ftpDir(), ['unpack-abc.php' => '<?php']);
+
+        $commands = ftpCommands(['--archive', "$dir/unpack-abc.php"]);
+
+        expect($commands)->toBe([
+            'cls -1 -a "/"',
+            'put -O "/public" "'.$dir.'/unpack-abc.php"',
+            'quit',
+        ]);
+    });
+
+    it('refuses to combine two modes', function (): void {
+        $dir = ftpFiles(ftpDir(), ['release.zip' => 'zip', 'unpack-abc.php' => '<?php', 'release/.env.local.php' => '<?php']);
+
+        $run = ftpDryRun(['--archive', "$dir/release.zip", "$dir/unpack-abc.php", '--env-only']);
+
+        expect($run['code'])->toBe(1);
+        Assert::assertStringContainsString('one of', $run['output']);
+    });
+
+    it('prints the usage for a wrong argument and with --help', function (): void {
+        $wrong = ftpDryRun(['--mirror']);
+        $help = ftpDryRun(['--help']);
+
+        expect($wrong['code'])->toBe(1);
+        Assert::assertStringContainsString('unknown argument "--mirror"', $wrong['output']);
+        expect($help['code'])->toBe(0);
+        Assert::assertStringContainsString('Usage: tools/deploy-ftp.sh [--dry-run] (--archive [<zip>] <script> | --cleanup <name> | --env-only)', $help['output']);
+    });
+
+    it('removes the uploaded files with --cleanup, without stopping at a missing file', function (): void {
+        $run = ftpDryRun(['--cleanup', 'unpack-abc.php']);
+
+        expect($run['code'])->toBe(0);
+        Assert::assertStringNotContainsString('set cmd:fail-exit yes', $run['output']);
+        expect(ftpCommands(['--cleanup', 'unpack-abc.php']))->toBe([
+            'cls -1 -a "/"',
+            'rm "/release.zip"',
+            'rm "/public/unpack-abc.php"',
+            'quit',
+        ]);
+    });
+
+    it('uploads the env file alone with --env-only', function (): void {
+        $dir = ftpFiles(ftpDir(), ['release/.env.local.php' => '<?php']);
+
+        $commands = ftpCommands(['--env-only'], ['RELEASE_DIR='.$dir.'/release']);
+
+        expect($commands)->toBe([
+            'cls -1 -a "/"',
+            'put -O "/" "'.$dir.'/release/.env.local.php"',
+            'chmod 600 "/.env.local.php"',
+            'quit',
+        ]);
+    });
+
+    it('refuses --env-only without a built release', function (): void {
+        $run = ftpDryRun(['--env-only'], ['RELEASE_DIR='.ftpDir()]);
+
+        expect($run['code'])->toBe(1);
+        Assert::assertStringContainsString('.env.local.php', $run['output']);
+    });
+
+    it('refuses a plain FTP host', function (): void {
+        $run = ftpDryRun(['--cleanup', 'unpack-abc.php'], ['FTP_HOST=ftp.example.org']);
+
+        expect($run['code'])->toBe(1);
+        Assert::assertStringContainsString('must start with ftp://, ftps:// or sftp://', $run['output']);
+    });
+
+    it('prints the usage and exits with 1 without a mode', function (): void {
+        $run = ftpDryRun([]);
+
+        expect($run['code'])->toBe(1);
+        Assert::assertStringContainsString('Usage:', $run['output']);
+    });
+
+    it('refuses a cleanup without a file name', function (): void {
+        $run = ftpDryRun(['--cleanup']);
+
+        expect($run['code'])->toBe(1);
+        Assert::assertStringContainsString('--cleanup', $run['output']);
+    });
+});

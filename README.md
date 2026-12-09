@@ -43,12 +43,15 @@ at its `public/` directory. The database migrations run through
 - **With GitHub Actions** (how this installation is deployed): every push
   runs the tests and builds a release with dummy values. A pushed tag such as
   `v1.2.0` builds the release with the secrets of the production environment,
-  uploads it over FTPS, runs the migration and clears the setup token. A
-  manual run of the workflow Deploy with the target `null` is a dry run of
-  both steps. See "Deployment with GitHub Actions" in
+  uploads it over FTPS as one archive, which a script on the server switches
+  in, runs the migration and clears the setup token. A manual run of the
+  workflow Deploy with the target `null` is a dry run of the steps, and the
+  target `rollback` restores the previous release. See "Deployment with
+  GitHub Actions" in
   [`docs/08-deployment.md`](docs/08-deployment.md).
 - **By hand**: `make release` assembles `var/release` from the configuration
-  in `deploy/.env.production.local`, and an SFTP or FTPS client uploads it.
+  `deploy/.env.production.local`, and an SFTP or FTPS client uploads it, file
+  by file or as one archive.
   See "Build the release" and "Upload by hand" in the guide; it also describes
   the upload order.
 

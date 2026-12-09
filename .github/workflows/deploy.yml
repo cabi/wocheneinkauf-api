@@ -1,6 +1,8 @@
 # Deploys a release. A pushed tag "v..." builds the release with the secrets and
-# variables of the environment "production", uploads it and runs the migration.
-# A manual run with the target "null" only prints the upload and the migration.
+# variables of the environment "production", uploads it as one archive together
+# with a script that swaps it in on the server, and runs the migration. A manual
+# run with the target "ftp" deploys too, the target "rollback" restores the
+# previous release, the target "null" only prints the steps.
 # The artifact of the build carries no env file: the deploy job writes
 # .env.local.php into the downloaded release, from the secrets.
 # See docs/08-deployment.md, section "Deployment with GitHub Actions".
@@ -13,11 +15,12 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: '"null" prints the upload and the migration, "ftp" runs both.'
+        description: '"null" prints the upload and the migration, "ftp" runs both, "rollback" restores the previous release.'
         type: choice
         options:
           - 'null'
           - 'ftp'
+          - 'rollback'
         default: 'null'
         required: true
 
@@ -35,6 +38,8 @@ defaults:
 jobs:
   build:
     name: Build
+    # A rollback uploads one script and needs nothing of the build.
+    if: github.event_name == 'push' || inputs.target != 'rollback'
     uses: ./.github/workflows/build.yml
     with:
       environment: production
@@ -43,19 +48,26 @@ jobs:
   deploy:
     name: Deploy
     needs: build
+    # A skipped build skips the jobs that need it, unless the condition says
+    # otherwise: a rollback runs without the build.
+    if: '!cancelled() && (needs.build.result == ''success'' || inputs.target == ''rollback'')'
     runs-on: ubuntu-26.04
-    timeout-minutes: 150
+    timeout-minutes: 20
     environment: production
-    # A pushed tag deploys. A manual run with the target "ftp" deploys too; the
-    # target "null" only prints both steps, so the job runs for every trigger.
+    # A pushed tag deploys. A manual run with the target "ftp" deploys too, the
+    # target "rollback" restores the previous release, and the target "null"
+    # only prints the steps, so the job runs for every trigger. MODE names the
+    # three cases: deploy, rollback or dry.
     # Every value the job needs, defined once: rendering the env file, the
-    # migration and the clearing step read the same list. GitHub masks the
-    # secrets in the log. A missing secret stays an empty value, and the build
-    # refuses an empty APP_SECRET or setup token before anything is uploaded.
+    # migration, the unpack script and the clearing step read the same list.
+    # GitHub masks the secrets in the log. A missing secret stays an empty
+    # value, and the build refuses an empty APP_SECRET or setup token before
+    # anything is uploaded.
     env:
       APP_SECRET: ${{ secrets.APP_SECRET }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
+      WOCHENEINKAUF_DEPLOY_TOKEN: ${{ secrets.WOCHENEINKAUF_DEPLOY_TOKEN }}
       WOCHENEINKAUF_PRIVACY: ${{ vars.WOCHENEINKAUF_PRIVACY }}
       WOCHENEINKAUF_OPERATOR: ${{ vars.WOCHENEINKAUF_OPERATOR }}
       WOCHENEINKAUF_CONTACT: ${{ vars.WOCHENEINKAUF_CONTACT }}
@@ -70,6 +82,7 @@ jobs:
       FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
       WOCHENEINKAUF_HTPASSWD: ${{ secrets.WOCHENEINKAUF_HTPASSWD }}
       WOCHENEINKAUF_HTPASSWD_FILE: ${{ vars.WOCHENEINKAUF_HTPASSWD_FILE }}
+      MODE: ${{ (github.event_name == 'push' || inputs.target == 'ftp') && 'deploy' || (inputs.target == 'rollback' && 'rollback' || 'dry') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -79,11 +92,13 @@ jobs:
           extensions: ctype, iconv, mbstring, xml, pdo_mysql
 
       - uses: actions/cache@v6
+        if: env.MODE != 'rollback'
         with:
           path: ~/.cache/composer
           key: composer-${{ hashFiles('composer.lock') }}
 
       - name: Install the dependencies of the tools
+        if: env.MODE != 'rollback'
         # tools/render-production-env.php and tools/build-release.php need
         # vendor/autoload.php. The Composer scripts of the project have no
         # purpose for this checkout, so they are skipped.
@@ -91,24 +106,58 @@ jobs:
 
       # The build tool writes only inside var/.
       - uses: actions/download-artifact@v8
+        if: env.MODE != 'rollback'
         with:
           name: release
           path: var/release
 
       - name: Render the env file
+        if: env.MODE != 'rollback'
         # The artifact carries no env file, because the repository is public.
         # It is rendered here from the secrets, like the build job renders it
         # before the build.
         run: php tools/render-production-env.php
 
       - name: Write the env file into the release
+        if: env.MODE != 'rollback'
         # Checks the configuration with the classes of the release, then writes
         # .env.local.php with mode 0600 into var/release, and the password file
         # of the web client with its rules when the secret and the variable are set.
         run: php tools/build-release.php --env-only
 
+      - name: Install lftp and zip
+        if: env.MODE != 'dry'
+        run: |
+          sudo apt-get update
+          # ca-certificates: lftp verifies the server certificate, a minimal image may lack the roots.
+          # openssl: the name of the unpack script is random, so that nobody else can call it.
+          sudo apt-get install --yes lftp ca-certificates zip openssl
+
+      - name: Pack the release
+        if: env.MODE == 'deploy'
+        # One archive instead of some 3,000 files: the unpack script on the
+        # server extracts it and swaps the entries in (tools/unpack.php).
+        run: |
+          # A subshell: the working directory of the following steps stays the checkout.
+          (cd var/release && zip -qr -y "$RUNNER_TEMP/release.zip" .)
+          sha256sum "$RUNNER_TEMP/release.zip"
+
+      - name: Prepare the unpack script
+        id: script
+        # A copy of tools/unpack.php with the hash of the deployment token and
+        # the checksum of the archive filled in (tools/prepare-unpack.php). A
+        # rollback gets the script alone, so without the checksum.
+        run: |
+          name="unpack-$(openssl rand -hex 16).php"
+          archive=("$RUNNER_TEMP/release.zip")
+          if [[ $MODE == rollback ]]; then archive=(); fi
+          php tools/prepare-unpack.php "$RUNNER_TEMP/$name" "${archive[@]}"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
       - name: Show the deployment steps in the job summary
-        if: github.event_name != 'push' && inputs.target == 'null'
+        if: env.MODE == 'dry'
+        env:
+          SCRIPT_NAME: ${{ steps.script.outputs.name }}
         run: |
           {
               echo "## Null deployment"
@@ -118,7 +167,14 @@ jobs:
               echo "### Upload"
               echo
               echo '```'
-              tools/deploy-ftp.sh --dry-run
+              tools/deploy-ftp.sh --dry-run --archive "$RUNNER_TEMP/release.zip" "$RUNNER_TEMP/$SCRIPT_NAME"
+              echo '```'
+              echo
+              echo "### Unpack on the server"
+              echo
+              echo '```'
+              echo "curl --request POST --header 'Content-Type: application/json' --data-binary @unpack.json \"$DEFAULT_URI/$SCRIPT_NAME\""
+              echo 'body: {"token":"******","mode":"deploy"}'
               echo '```'
               echo
               echo "### Migration"
@@ -128,26 +184,45 @@ jobs:
               echo '```'
           } | tee --append "$GITHUB_STEP_SUMMARY"
 
-      - name: Install lftp
-        if: github.event_name == 'push' || inputs.target == 'ftp'
-        run: |
-          sudo apt-get update
-          # ca-certificates: lftp verifies the server certificate, a minimal image may lack the roots.
-          sudo apt-get install --yes lftp ca-certificates
-
       - name: Upload the release
-        if: github.event_name == 'push' || inputs.target == 'ftp'
-        run: tools/deploy-ftp.sh
+        id: upload
+        if: env.MODE != 'dry'
+        env:
+          SCRIPT_NAME: ${{ steps.script.outputs.name }}
+        # The archive goes to the root of the installation, the script to
+        # public/. The switch on the server happens with the next step.
+        run: |
+          archive=("$RUNNER_TEMP/release.zip")
+          if [[ $MODE == rollback ]]; then archive=(); fi
+          tools/deploy-ftp.sh --archive "${archive[@]}" "$RUNNER_TEMP/$SCRIPT_NAME"
+
+      - name: Unpack the release on the server
+        if: env.MODE != 'dry'
+        env:
+          SCRIPT_NAME: ${{ steps.script.outputs.name }}
+        # The script checks the token and the checksum, switches the release
+        # and deletes itself. The request body carries the token, so it lives in
+        # a private file that is removed with the step. A status of 400 or more
+        # fails curl, its answer says why.
+        run: |
+          (umask 077; printf '{"token":"%s","mode":"%s"}' "$WOCHENEINKAUF_DEPLOY_TOKEN" "$MODE" > "$RUNNER_TEMP/unpack.json")
+          trap 'rm -f "$RUNNER_TEMP/unpack.json"' EXIT
+          curl --silent --show-error --fail-with-body --max-time 150 --request POST --header 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/unpack.json" "$DEFAULT_URI/$SCRIPT_NAME" | tee "$RUNNER_TEMP/answer.json"
+          if ! grep --quiet --extended-regexp '"ok"[[:space:]]*:[[:space:]]*true' "$RUNNER_TEMP/answer.json"; then
+              echo "::error::The unpack script did not confirm the switch, see its answer above."
+              exit 1
+          fi
 
       - name: Run the migration
-        if: github.event_name == 'push' || inputs.target == 'ftp'
+        if: env.MODE == 'deploy'
         run: tools/trigger-migration.sh
+
       - name: Clear the setup token on the server
         # The token allowed the migration and is not needed until the next one.
         # The env file is rendered again from the template, whose token line is
         # empty, and uploaded alone: the setup endpoint answers 404 from now on
         # (docs/08-deployment.md, section 6, step 6).
-        if: github.event_name == 'push' || inputs.target == 'ftp'
+        if: env.MODE == 'deploy'
         # The only value this step changes: the job env supplies the rest.
         env:
           WOCHENEINKAUF_SETUP_TOKEN: ''
@@ -155,3 +230,13 @@ jobs:
           WOCHENEINKAUF_SETUP_TOKEN='' php tools/render-production-env.php
           php tools/build-release.php --env-only
           tools/deploy-ftp.sh --env-only
+
+      - name: Remove the uploaded files
+        # The script deletes itself after it ran, and the next deployment removes
+        # a leftover archive, so a failure here is a warning only.
+        if: always() && steps.upload.outcome != 'skipped'
+        env:
+          SCRIPT_NAME: ${{ steps.script.outputs.name }}
+        run: |
+          tools/deploy-ftp.sh --cleanup "$SCRIPT_NAME" ||
+              echo "::warning::Remove release.zip and public/$SCRIPT_NAME on the server by hand (docs/08-deployment.md, section 4)."

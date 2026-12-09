@@ -285,6 +285,39 @@ describe('tools/build-release.php, password for the web client', function (): vo
         Assert::assertFileDoesNotExist($dir.'/.htpasswd', 'the password file is written only after every check');
     });
 });
+
+describe('tools/build-release.php, images directory', function (): void {
+    it('refuses an images directory inside a directory that a deployment replaces', function (string $inside, string $form): void {
+        $dir = envOnlyRelease(withAutoloader: true);
+        $images = 'absolute' === $form ? "$dir/$inside/images" : "%kernel.project_dir%/$inside/images";
+        Assert::assertNotFalse(file_put_contents($dir.'/production.env', "WOCHENEINKAUF_IMAGES=$images\n", FILE_APPEND), 'the images directory is configured in the env file');
+
+        $result = runBuild($dir);
+
+        expect($result['code'])->toBe(1, $result['output']);
+        Assert::assertStringContainsString("build-release: WOCHENEINKAUF_IMAGES points into $inside/, which a deployment replaces; use a directory under var/.", $result['output']);
+        Assert::assertFileDoesNotExist($dir.'/.env.local.php');
+    })->with([
+        'public, absolute' => ['public', 'absolute'],
+        'vendor, placeholder' => ['vendor', 'placeholder'],
+        'src, placeholder' => ['src', 'placeholder'],
+        'app, placeholder' => ['app', 'placeholder'],
+        'bin, placeholder' => ['bin', 'placeholder'],
+        'config, placeholder' => ['config', 'placeholder'],
+    ]);
+
+    it('accepts an images directory under var/, and the default', function (string $images): void {
+        $dir = envOnlyRelease(withAutoloader: true);
+        if ('' !== $images) {
+            Assert::assertNotFalse(file_put_contents($dir.'/production.env', "WOCHENEINKAUF_IMAGES=$images\n", FILE_APPEND), 'the images directory is configured in the env file');
+        }
+
+        $result = runBuild($dir);
+
+        expect($result['code'])->toBe(0, $result['output']);
+        Assert::assertFileExists($dir.'/.env.local.php');
+    })->with(['placeholder' => '%kernel.project_dir%/var/images', 'default' => '']);
+});
 afterEach(function (): void {
     envOnlyRemove(dirname(__DIR__, 2).'/'.ENV_ONLY_DIR);
 });

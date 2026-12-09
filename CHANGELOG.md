@@ -31,6 +31,15 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
   again. Nothing changes for clients. The test `writes` of
   `tests/Api/RateLimitTest.php` failed once in CI on a slow runner, because its
   row expired while the clock of the test stood still.
+- The deployment with GitHub Actions uploads the release as one archive,
+  together with a script that switches it in on the server
+  (`tools/unpack.php`), instead of some 3,000 single files: that upload took
+  99 minutes, the archive is about 5 MB. The previous release stays in
+  `.release-old` for a rollback, which a manual run of the workflow Deploy
+  with the new target `rollback` does. The deployment needs the new secret
+  `WOCHENEINKAUF_DEPLOY_TOKEN`. The build refuses `WOCHENEINKAUF_IMAGES`
+  inside `app/`, `bin/`, `config/`, `src/` or `vendor/` now, like inside
+  `public/`, because a deployment replaces these directories.
 
 ## [1.0.3] — 2026-12-09
 

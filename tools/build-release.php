@@ -332,7 +332,7 @@ final readonly class EnvFile
         } catch (ConfigurationException $e) {
             throw new BuildException('The configuration would make the kernel throw ConfigurationException on boot: '.$e->getMessage());
         }
-        self::assertImagesDirOutsidePublic($settings->imagesDir, $projectDir);
+        self::assertImagesDirSurvivesDeployments($settings->imagesDir, $projectDir);
         if (trim($this->variables['WOCHENEINKAUF_SETUP_TOKEN'] ?? '') === '') {
             fwrite(STDOUT, "Note: WOCHENEINKAUF_SETUP_TOKEN is empty, so POST /setup/migrate is disabled in this release.\n");
         }
@@ -465,16 +465,26 @@ final readonly class EnvFile
         return array_map(static fn (string $value): string => str_replace('%kernel.project_dir%', $projectDir, $value), $env);
     }
 
-    private static function assertImagesDirOutsidePublic(string $imagesDir, string $projectDir): void
+    /**
+     * A deployment replaces these directories of the release root as a whole,
+     * so uploaded photos must not live in any of them.
+     */
+    private const REPLACED_DIRECTORIES = ['app', 'bin', 'config', 'public', 'src', 'vendor'];
+
+    private static function assertImagesDirSurvivesDeployments(string $imagesDir, string $projectDir): void
     {
         if (!str_starts_with($imagesDir, '/')) {
             throw new BuildException("WOCHENEINKAUF_IMAGES must be an absolute path or start with %kernel.project_dir%, got \"$imagesDir\".");
         }
-        if (str_starts_with(FileTools::normalizePath($imagesDir).'/', FileTools::normalizePath($projectDir.'/public').'/')) {
-            throw new BuildException('WOCHENEINKAUF_IMAGES points into the document root (public/), so uploaded photos would be downloadable. Move it outside public/, e.g. %kernel.project_dir%/var/images.');
+        $imagesPath = FileTools::normalizePath($imagesDir);
+        foreach (self::REPLACED_DIRECTORIES as $directory) {
+            if (str_starts_with($imagesPath.'/', FileTools::normalizePath($projectDir.'/'.$directory).'/')) {
+                $downloadable = 'public' === $directory ? ' Apache serves public/, so uploaded photos there would be downloadable as well.' : '';
+
+                throw new BuildException("WOCHENEINKAUF_IMAGES points into $directory/, which a deployment replaces; use a directory under var/.$downloadable");
+            }
         }
     }
-
 }
 
 /** The files of the release directory: vendor/, the application files and the final scan. */
