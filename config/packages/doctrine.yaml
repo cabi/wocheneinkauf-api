@@ -3,5 +3,10 @@
 doctrine:
     dbal:
         # The server version and charset are part of DATABASE_URL (see .env).
-        url: '%env(resolve:DATABASE_URL)%'
+        #
+        # Without the "resolve:" prefix of the Doctrine recipe: it substitutes every
+        # "%...%" in the value with a container parameter, and a percent-encoded
+        # password ("%40" and the like) is read as such a reference. The URL holds
+        # no parameter, so the raw value goes to DBAL, which decodes the password.
+        url: '%env(DATABASE_URL)%'
         profiling_collect_backtrace: '%kernel.debug%'
