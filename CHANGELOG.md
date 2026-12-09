@@ -32,7 +32,6 @@ Nothing yet.
 
 Based on upstream `v0.0.5` (`a7bc028`). No sync.
 
-
 ### Own changes
 
 - Pin of the upstream version (`upstream.json`), this changelog and the
