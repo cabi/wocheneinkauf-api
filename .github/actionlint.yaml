@@ -1,0 +1,4 @@
+# Runners of the workflows: actionlint 1.7 does not know the label yet.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
