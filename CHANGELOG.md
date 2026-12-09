@@ -30,6 +30,10 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
   sync procedure with its prompt (`docs/09-upstream-sync.md`).
 - `tools/build-release.php` warns when the web client in `app/web/` is older
   than its sources, because the release would ship that outdated client.
+- Attribution of the original project in `README.md` (section "License") and
+  in `LICENSE` (notice of the modified version above the original notice).
+- The "Source code" link of the web client points at this repository, as the
+  AGPL requires for a modified version offered over a network.
 
 ## [1.0.2] — 2026-12-09
 

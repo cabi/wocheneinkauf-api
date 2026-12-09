@@ -57,15 +57,22 @@ file.
 
 ### The web client is a copy
 
-`web/` is a copy of upstream's `web/` directory. It differs in exactly two
-files, both for the same reason (the Apache of Debian and Ubuntu ships a
+`web/` is a copy of upstream's `web/` directory. It differs in exactly three
+files. Two are for the same reason (the Apache of Debian and Ubuntu ships a
 global `Alias /icons/` that a `.htaccess` cannot undo):
 
 - `web/index.html`: the apple-touch-icon points at `./app-icons/icon-192.png`
 - `web/build-worker.mjs`: the icons are written to and referenced as
   `app-icons/`
 
-A sync brings the directory to the new upstream state and reapplies these two
+The third is required by the licence (AGPL, network clause):
+
+- `web/src/ui/app.ts`: the footer link "Source code" points at this
+  repository, because the web client is a modified version whose source must
+  be offered to its users; the original project is attributed in `README.md`
+  and `LICENSE`
+
+A sync brings the directory to the new upstream state and reapplies these three
 changes. `diff -rq <upstream>/web web -x node_modules` must show only them
 afterwards.
 

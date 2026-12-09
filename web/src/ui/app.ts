@@ -252,7 +252,9 @@ export function mountApp(root: HTMLElement, c: Controller) {
         button(text(c, "privacy"), () => privacy(c), "text-button"),
       );
     const source = el("a", "", text(c, "source"));
-    source.href = "https://gitlab.com/wocheneinkauf/api";
+    // Local change: this web client is a modified version, so its users are
+    // offered the source code of this repository, as the AGPL requires.
+    source.href = "https://github.com/cabi/wocheneinkauf-api";
     footer.append(source);
     shell.append(footer);
     if (c.message) {
