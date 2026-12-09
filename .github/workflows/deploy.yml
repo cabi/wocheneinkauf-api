@@ -126,7 +126,8 @@ jobs:
         if: github.event_name == 'push' || inputs.target == 'ftp'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes lftp
+          # ca-certificates: lftp verifies the server certificate, a minimal image may lack the roots.
+          sudo apt-get install --yes lftp ca-certificates
 
       - name: Upload the release
         if: github.event_name == 'push' || inputs.target == 'ftp'

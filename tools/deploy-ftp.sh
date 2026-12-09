@@ -6,8 +6,10 @@
 # Usage: tools/deploy-ftp.sh [--dry-run]
 #
 # Environment:
-#   FTP_HOST         required. ftp://HOST, ftps://HOST or sftp://HOST. A host
-#                    without a scheme is reached over plain FTP.
+#   FTP_HOST         required, with a scheme: ftp://HOST for explicit FTPS on
+#                    port 21, ftps://HOST for implicit FTPS on port 990, or
+#                    sftp://HOST. Plain FTP is refused: the upload carries the
+#                    env file with the database password.
 #   FTP_USER         required.
 #   FTP_PASSWORD     required. lftp reads it from the environment, so it never
 #                    appears on a command line.
@@ -71,12 +73,9 @@ for variable in FTP_HOST FTP_USER FTP_PASSWORD; do
 done
 
 host=$FTP_HOST
-if [[ $host != *://* ]]; then
-    host="ftp://$host"
-fi
 case $host in
     ftp://* | ftps://* | sftp://*) ;;
-    *) fail "FTP_HOST must start with ftp://, ftps:// or sftp://." ;;
+    *) fail "FTP_HOST must start with ftp://, ftps:// or sftp://. Plain FTP does not protect the password and the env file." ;;
 esac
 
 remote_dir=${FTP_REMOTE_DIR:-/}
@@ -105,6 +104,16 @@ done
 # Timeouts and retries are short so that an unreachable server fails the job in
 # about half a minute instead of lftp's default of 5 minutes per attempt.
 settings=('set net:timeout 30' 'set net:max-retries 3' 'set net:reconnect-interval-base 5' 'set net:reconnect-interval-max 30' 'set xfer:timeout 5m' 'set sftp:auto-confirm yes')
+
+# FTPS from the first byte: lftp does not send the password before the server
+# has accepted AUTH TLS, and the data connection is protected as well, because
+# it carries the release with the env file. ftp://HOST with these settings is
+# explicit FTPS on port 21, ftps://HOST is implicit FTPS on port 990.
+case $host in
+    ftp://* | ftps://*)
+        settings+=('set ftp:ssl-force yes' 'set ftp:ssl-protect-data yes' 'set ftp:ssl-protect-list yes')
+        ;;
+esac
 
 # The listing of the installation directory comes first, before a failed command
 # stops lftp: the listing of an empty or of a missing directory must not fail

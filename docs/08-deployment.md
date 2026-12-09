@@ -293,7 +293,7 @@ server.
 | `APP_SECRET` | at least 32 random characters, for example from `ddev exec php -r 'echo bin2hex(random_bytes(32));'` |
 | `WOCHENEINKAUF_SETUP_TOKEN` | at least 32 random characters, from the same command |
 | `DATABASE_URL` | the address of the production database, for example `mysql://USER:PASSWORD@HOST:3306/DATABASE?serverVersion=10.11.19-MariaDB&charset=utf8mb4` |
-| `FTP_HOST` | `ftps://HOST` or `sftp://HOST`. Without a scheme the upload goes over plain FTP, which section 5 advises against |
+| `FTP_HOST` | `ftp://HOST` (explicit FTPS on port 21), `ftps://HOST` (implicit FTPS on port 990) or `sftp://HOST`. A host without a scheme is refused: plain FTP would send the password and the env file unencrypted |
 | `FTP_USER` | the user name of the FTP account |
 | `FTP_PASSWORD` | the password of the FTP account |
 
@@ -445,12 +445,14 @@ hoster runs PHP as your FTP user (the usual FPM pool per account). When the
 hoster runs PHP as a different user, ask how PHP is meant to read your files
 before you widen the mode.
 
-Optional, scripted with [lftp](https://lftp.yar.ru/). It speaks FTPS
-(`ftps://HOST`) and SFTP (`sftp://HOST`, with your SSH keys or a password
-prompt). Create the target directory before the upload:
+Optional, scripted with [lftp](https://lftp.yar.ru/). It speaks explicit FTPS
+(`ftp://HOST`, port 21), implicit FTPS (`ftps://HOST`, port 990) and SFTP
+(`sftp://HOST`, with your SSH keys or a password prompt). The three `ftp:ssl-*`
+settings refuse a server without TLS and protect the data connection, which
+carries the env file. Create the target directory before the upload:
 
 ```sh
-lftp -u USER,PASSWORD ftps://HOST -e "mirror -R --delete --upload-older --exclude var/cache/ --exclude var/images/ --exclude var/log/ var/release /INSTALLATION_DIR/releases/2026-12-07; quit"
+lftp -u USER,PASSWORD ftp://HOST -e "set ftp:ssl-force yes; set ftp:ssl-protect-data yes; set ftp:ssl-protect-list yes; mirror -R --delete --upload-older --exclude var/cache/ --exclude var/images/ --exclude var/log/ var/release /INSTALLATION_DIR/releases/2026-12-07; quit"
 ```
 
 The command has `--upload-older` and no `--only-newer`: lftp transfers every
@@ -464,7 +466,7 @@ when the target is the directory of a running release.
 Optional, scripted: [tools/deploy-ftp.sh](../tools/deploy-ftp.sh) runs the
 mirror once per top-level entry of the release, so everything else in the
 target directory stays (section 4, "The upload window"). The connection data
-comes from the environment: `FTP_HOST`, `FTP_USER`, `FTP_PASSWORD`, and
+comes from the environment: `FTP_HOST` with its scheme, `FTP_USER`, `FTP_PASSWORD`, and
 optionally `FTP_REMOTE_DIR` (default `/`, the root of the FTP account) and
 `RELEASE_DIR` (default `var/release`). lftp reads the password from the
 environment, so the password is not on the command line. The script stops with
