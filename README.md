@@ -3,8 +3,9 @@
 [![CI](https://github.com/cabi/wocheneinkauf-api/actions/workflows/ci.yml/badge.svg)](https://github.com/cabi/wocheneinkauf-api/actions/workflows/ci.yml)
 
 Sync server for the Wocheneinkauf shopping-list app: a PHP 8.4 / Symfony 8.2
-port of the Python implementation, meant to serve the same
-mobile clients and the same operations setup.
+port of the original Python implementation at
+[gitlab.com/wocheneinkauf/api](https://gitlab.com/wocheneinkauf/api),
+meant to serve the same mobile clients and the same operations setup.
 
 Everything runs in [ddev](https://ddev.com). There is no need for PHP, Composer
 or Node on the host.
@@ -172,3 +173,27 @@ secrets of the production environment, uploads it over FTP and runs the
 migration. A manual run of the workflow Deploy with the target `null` is a dry
 run of both steps. See "Deployment with GitHub Actions" in
 [`docs/08-deployment.md`](docs/08-deployment.md).
+
+## License
+
+This project is a **modified version of Wocheneinkauf**: an independent PHP
+port of its sync server and a copy of its web client. The original project is
+[Wocheneinkauf](https://wocheneinkauf.app) by
+[jkuettner](https://gitlab.com/jkuettner), published at
+[gitlab.com/wocheneinkauf/api](https://gitlab.com/wocheneinkauf/api) and,
+as its README says, co-authored by Claude, an AI coding assistant by
+Anthropic. This port is based on its version `v0.0.5`
+([`upstream.json`](upstream.json)); what was taken over and what was changed,
+with dates, is in [`CHANGELOG.md`](CHANGELOG.md).
+
+Like the original, this project is licensed under the **GNU Affero General
+Public License, version 3 or later** (AGPL-3.0-or-later). The licence text is
+in [LICENSE](LICENSE), unchanged, with the notices of both projects at its
+top. In short:
+
+- Copies and modified versions stay under this licence, and modifications
+  carry a notice and their dates.
+- The network clause applies to a running installation: everybody who uses
+  the server or the web client over a network is offered the **source code of
+  this version** at <https://github.com/cabi/wocheneinkauf-api>, where the
+  "Source code" link of the web client leads.

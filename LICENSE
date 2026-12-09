@@ -1,3 +1,17 @@
+Wocheneinkauf API (https://github.com/cabi/wocheneinkauf-api)
+Modified version of Wocheneinkauf (https://wocheneinkauf.app,
+https://gitlab.com/wocheneinkauf/api): an independent PHP port of the sync
+server and a copy of the web client, based on upstream version v0.0.5 and
+first published on 2026-12-09. The changes and their dates are listed in
+CHANGELOG.md, the source code of the upstream version in upstream.json. Like
+the original, this version is free software under the GNU Affero General
+Public License, version 3 or later (AGPL-3.0-or-later). The source code of
+this version is offered at https://github.com/cabi/wocheneinkauf-api.
+
+The notice of the original project and the licence text follow unchanged.
+
+--------------------------------------------------------------------------
+
 Wocheneinkauf (https://wocheneinkauf.app)
 
 This program is free software: you can redistribute it and/or modify
