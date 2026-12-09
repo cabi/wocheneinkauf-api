@@ -862,12 +862,23 @@ final class WebClient
 {
     /**
      * Makes sure app/web/index.html exists: built when $build is on, otherwise
-     * it must be there already.
+     * it must be there already. Without $build, a warning names the sources
+     * that changed after the build: the release would ship an outdated client.
      */
     public static function ensureBuilt(string $projectDir, bool $build): void
     {
         $index = $projectDir.'/app/web/index.html';
         if (!$build && is_file($index)) {
+            $newer = self::newerSources($projectDir);
+            if ($newer !== []) {
+                $shown = array_slice($newer, 0, 3);
+                $more = count($newer) > 3 ? sprintf(', and %d more', count($newer) - 3) : '';
+                fwrite(STDERR, sprintf(
+                    "Warning: app/web is older than the web client sources (%s%s). The release would ship the outdated client. Rebuild it with \"ddev exec npm --prefix web run build\" or pass --build-web.\n",
+                    implode(', ', $shown),
+                    $more,
+                ));
+            }
             return;
         }
         if (!$build) {
@@ -882,6 +893,46 @@ final class WebClient
         if (!is_file($index)) {
             throw new BuildException('The web build finished without creating app/web/index.html.');
         }
+    }
+
+    /**
+     * The files of the web client sources that changed after app/web/index.html
+     * was built, relative to the project directory.
+     *
+     * @return list<string>
+     */
+    public static function newerSources(string $projectDir): array
+    {
+        $index = $projectDir.'/app/web/index.html';
+        if (!is_file($index)) {
+            return [];
+        }
+        $built = filemtime($index);
+        if ($built === false) {
+            return [];
+        }
+        $newer = [];
+        $entries = ['index.html', 'build-worker.mjs', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'src', 'public'];
+        foreach ($entries as $entry) {
+            $path = $projectDir.'/web/'.$entry;
+            $files = match (true) {
+                is_dir($path) => new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS)),
+                is_file($path) => [new SplFileInfo($path)],
+                default => [],
+            };
+            foreach ($files as $file) {
+                if (!$file instanceof SplFileInfo) {
+                    continue;
+                }
+                $changed = filemtime($file->getPathname());
+                if ($changed !== false && $changed > $built) {
+                    $newer[] = substr($file->getPathname(), strlen($projectDir) + 1);
+                }
+            }
+        }
+        sort($newer);
+
+        return $newer;
     }
 }
 

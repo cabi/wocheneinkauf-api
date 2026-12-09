@@ -165,7 +165,9 @@ The Make target runs `ddev exec php tools/build-release.php`. The script:
    client must be built (see the next point).
 2. requires the built web client in `app/web/`. Run `make build` first when
    you changed the web client, or pass `--build-web` to
-   `tools/build-release.php`.
+   `tools/build-release.php`. Without `--build-web`, a warning names the
+   sources that are newer than the build, because the release would ship
+   that outdated client.
 3. installs `vendor/` for production (`composer install --no-dev`) in a
    temporary copy, so the development `vendor/` stays untouched.
 4. checks the configuration with the rules the application applies on boot

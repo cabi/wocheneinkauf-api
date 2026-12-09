@@ -28,6 +28,8 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
 
 - Pin of the upstream version (`upstream.json`), this changelog and the
   sync procedure with its prompt (`docs/09-upstream-sync.md`).
+- `tools/build-release.php` warns when the web client in `app/web/` is older
+  than its sources, because the release would ship that outdated client.
 
 ## [1.0.2] — 2026-12-09
 
