@@ -48,6 +48,26 @@ jobs:
     environment: production
     # A pushed tag deploys. A manual run with the target "ftp" deploys too; the
     # target "null" only prints both steps, so the job runs for every trigger.
+    # Every value the job needs, defined once: rendering the env file, the
+    # migration and the clearing step read the same list. GitHub masks the
+    # secrets in the log. A missing secret stays an empty value, and the build
+    # refuses an empty APP_SECRET or setup token before anything is uploaded.
+    env:
+      APP_SECRET: ${{ secrets.APP_SECRET }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
+      WOCHENEINKAUF_PRIVACY: ${{ vars.WOCHENEINKAUF_PRIVACY }}
+      WOCHENEINKAUF_OPERATOR: ${{ vars.WOCHENEINKAUF_OPERATOR }}
+      WOCHENEINKAUF_CONTACT: ${{ vars.WOCHENEINKAUF_CONTACT }}
+      DEFAULT_URI: ${{ vars.DEFAULT_URI }}
+      WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
+      TRUSTED_PROXIES: ${{ vars.TRUSTED_PROXIES }}
+      WOCHENEINKAUF_EVENTS_TOTAL: ${{ vars.WOCHENEINKAUF_EVENTS_TOTAL }}
+      WOCHENEINKAUF_BASE_URL: ${{ vars.DEFAULT_URI }}
+      FTP_HOST: ${{ secrets.FTP_HOST }}
+      FTP_USER: ${{ secrets.FTP_USER }}
+      FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+      FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
     steps:
       - uses: actions/checkout@v7
 
@@ -78,17 +98,6 @@ jobs:
         # It is rendered here from the secrets, like the build job renders it
         # before the build.
         run: php tools/render-production-env.php
-        env:
-          APP_SECRET: ${{ secrets.APP_SECRET }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
-          DEFAULT_URI: ${{ vars.DEFAULT_URI }}
-          WOCHENEINKAUF_OPERATOR: ${{ vars.WOCHENEINKAUF_OPERATOR }}
-          WOCHENEINKAUF_CONTACT: ${{ vars.WOCHENEINKAUF_CONTACT }}
-          WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
-          TRUSTED_PROXIES: ${{ vars.TRUSTED_PROXIES }}
-          WOCHENEINKAUF_EVENTS_TOTAL: ${{ vars.WOCHENEINKAUF_EVENTS_TOTAL }}
-          WOCHENEINKAUF_PRIVACY: ${{ vars.WOCHENEINKAUF_PRIVACY }}
 
       - name: Write the env file into the release
         # Checks the configuration with the classes of the release, then writes
@@ -97,14 +106,6 @@ jobs:
 
       - name: Show the deployment steps in the job summary
         if: github.event_name != 'push' && inputs.target == 'null'
-        env:
-          FTP_HOST: ${{ secrets.FTP_HOST }}
-          FTP_USER: ${{ secrets.FTP_USER }}
-          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-          FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
-          WOCHENEINKAUF_BASE_URL: ${{ vars.DEFAULT_URI }}
-          WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
-          WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
         run: |
           {
               echo "## Null deployment"
@@ -133,32 +134,20 @@ jobs:
 
       - name: Upload the release
         if: github.event_name == 'push' || inputs.target == 'ftp'
-        env:
-          FTP_HOST: ${{ secrets.FTP_HOST }}
-          FTP_USER: ${{ secrets.FTP_USER }}
-          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-          FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
         run: tools/deploy-ftp.sh
 
       - name: Run the migration
         if: github.event_name == 'push' || inputs.target == 'ftp'
-        env:
-          WOCHENEINKAUF_BASE_URL: ${{ vars.DEFAULT_URI }}
-          WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
-          WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
         run: tools/trigger-migration.sh
-
       - name: Clear the setup token on the server
         # The token allowed the migration and is not needed until the next one.
         # The env file is rendered again from the template, whose token line is
         # empty, and uploaded alone: the setup endpoint answers 404 from now on
         # (docs/08-deployment.md, section 6, step 6).
         if: github.event_name == 'push' || inputs.target == 'ftp'
+        # The only value this step changes: the job env supplies the rest.
         env:
-          FTP_HOST: ${{ secrets.FTP_HOST }}
-          FTP_USER: ${{ secrets.FTP_USER }}
-          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-          FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
+          WOCHENEINKAUF_SETUP_TOKEN: ''
         run: |
           WOCHENEINKAUF_SETUP_TOKEN='' php tools/render-production-env.php
           php tools/build-release.php --env-only
