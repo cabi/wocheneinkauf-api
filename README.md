@@ -7,25 +7,117 @@ port of the original Python implementation at
 [gitlab.com/wocheneinkauf/api](https://gitlab.com/wocheneinkauf/api),
 meant to serve the same mobile clients and the same operations setup.
 
-Everything runs in [ddev](https://ddev.com). There is no need for PHP, Composer
-or Node on the host.
+The server runs on shared hosting without SSH. The guide for operators is
+[`docs/08-deployment.md`](docs/08-deployment.md); the sections under "Hosting"
+give the short form and name the sections of the guide that hold the details.
 
-## Requirements
+## Hosting
+
+### Requirements
+
+- Apache 2.4 (at least 2.4.71) with `AllowOverride All` for the release
+  directory and `mod_rewrite`. The document root is the `public/` directory of
+  the release.
+- PHP 8.4 (at least 8.4.28) with `pdo_mysql`, `mbstring`, `xml`, `ctype`,
+  `iconv` and `fileinfo`.
+- MariaDB 10.x (for 10.11: at least 10.11.20) or MySQL 8, with one empty
+  `utf8mb4` database. The database user creates and alters the tables.
+- SFTP or FTPS for the upload, and HTTPS for the installation.
+- A writable `var/` directory in the release: cache, photos and logs.
+
+Three limits of the hosting package matter: `max_execution_time` at least
+`WOCHENEINKAUF_LONG_POLL_SECONDS + 5` seconds (30 with the default of 25),
+`post_max_size` at least 8M and never `0`, and enough PHP-FPM workers for the
+open tabs, because every open long poll holds one. The reasons and the
+measurements are in "What the hoster must provide" in
+[`docs/08-deployment.md`](docs/08-deployment.md).
+
+### Deploy
+
+A release is a directory with the application, a production `vendor/`
+directory, the built web client and the configuration compiled into
+`.env.local.php`. It is uploaded to the server, and the document root points
+at its `public/` directory. The database migrations run through
+`POST {prefix}/setup/migrate`, protected by `WOCHENEINKAUF_SETUP_TOKEN`.
+
+- **With GitHub Actions** (how this installation is deployed): every push
+  runs the tests and builds a release with dummy values. A pushed tag such as
+  `v1.2.0` builds the release with the secrets of the production environment,
+  uploads it over FTPS, runs the migration and clears the setup token. A
+  manual run of the workflow Deploy with the target `null` is a dry run of
+  both steps. See "Deployment with GitHub Actions" in
+  [`docs/08-deployment.md`](docs/08-deployment.md).
+- **By hand**: `make release` assembles `var/release` from the configuration
+  in `deploy/.env.production.local`, and an SFTP or FTPS client uploads it.
+  See "Build the release" and "Upload by hand" in the guide; it also describes
+  the upload order.
+
+### Configuration
+
+Configuration comes from environment variables, all named like in the Python
+deployment so existing operations configuration transfers unchanged.
+`deploy/.env.production.local.example` lists them with their meanings. The
+mandatory ones are `APP_SECRET`, `DATABASE_URL`, `DEFAULT_URI`,
+`WOCHENEINKAUF_API_PREFIX`, `WOCHENEINKAUF_PRIVACY` and
+`WOCHENEINKAUF_SETUP_TOKEN`, with `TRUSTED_PROXIES` set when the hoster puts a
+proxy in front. With GitHub Actions the same values are the secrets and
+variables of the repository ("Secrets and variables" in the guide).
+
+Four settings matter on every installation:
+
+- `WOCHENEINKAUF_EVENTS_PER_LIST` (default 4) and `WOCHENEINKAUF_EVENTS_TOTAL`
+  (default 0, off) limit how many long polls (`GET /events`) may be open at
+  the same time. Every open poll holds a PHP worker; a poll above a limit gets
+  `429` with a `Retry-After` header. Keep `WOCHENEINKAUF_EVENTS_TOTAL` at
+  `pm.max_children - 4` or below.
+- When `DEFAULT_URI` is an `https://` address, the server redirects every
+  plain HTTP request to HTTPS; the release build adds that redirect to the
+  `public/.htaccess` of the release.
+- `WOCHENEINKAUF_HTPASSWD_FILE` puts the web client behind a password while
+  the API stays open for the apps. See "Password for the web client" in
+  [`docs/08-deployment.md`](docs/08-deployment.md).
+- `WOCHENEINKAUF_IMAGES` must lie outside the document root. Point it to a
+  directory outside the release directories when every release gets its own
+  directory, so the photos are still found after a switch.
+
+### Setup and updates
+
+While a migration is pending, the API answers every request with
+`503 {"detail": "schema_outdated"}`; only the web shell and the setup
+endpoint stay available. Call `POST {prefix}/setup/migrate` with the JSON body
+`{"token": "<token>"}`. It answers `200 {"ok": true, "migrations": <n>}`,
+`401 {"detail": "unauthorized"}` for a wrong token and
+`500 {"detail": "migration failed"}` when a migration fails. Wrong tokens count
+in the `not_found` rate limit (30 per minute and client, then `429`). Without
+a token the endpoint does not exist (404), so the token is cleared right after
+the setup.
+
+With GitHub Actions an update is one pushed tag. By hand, an update is a new
+release in a new directory with the document root switched to it, and a
+rollback is the switch back. Both ways and the logs are described in "First
+setup", "Updates", "Rollback" and "Logs" in
+[`docs/08-deployment.md`](docs/08-deployment.md). Nothing on the server needs
+the console, a shell or cron.
+
+## Development
+
+### Requirements
 
 - Docker (or a compatible container runtime)
 - ddev >= 1.25
 
-## Quick start
+Everything runs in [ddev](https://ddev.com). There is no need for PHP, Composer
+or Node on the host.
+
+### Quick start
 
 ```bash
 ddev start
 ddev composer install
 ddev exec npm ci --prefix web
-ddev composer test          # creates the test database, then runs Pest
-make test                    # same, via the Makefile
-make qa                      # tests + PHPStan + PHPMD
-make release                 # production release for the upload, needs deploy/.env.production.local
-make release-stage           # the built release on Apache and php-fpm (make release-unstage stops it)
+ddev exec bin/console doctrine:migrations:migrate -n   # schema of the dev database
+ddev composer test                                     # test database, then Pest
+make qa                                                # tests + PHPStan + PHPMD
 ```
 
 The site is served at <http://wocheneinkauf-api.ddev.site> (docroot `public/`).
@@ -36,7 +128,7 @@ The API and the web shell are mounted under `WOCHENEINKAUF_API_PREFIX` (default
 `stop`, `logs`, `ssh`, `test`, `phpstan`, `phpmd`, `qa`, `build`, `release`,
 `release-stage`, `release-unstage`, ...).
 
-## Quality gates
+### Quality gates
 
 | Command                 | Tool                                                    |
 | ----------------------- | ------------------------------------------------------- |
@@ -50,11 +142,9 @@ The API and the web shell are mounted under `WOCHENEINKAUF_API_PREFIX` (default
 `phpstan/phpstan-symfony` reads `var/cache/dev/App_KernelDevDebugContainer.xml`.
 A baseline file is deliberately not used.
 
-## Configuration
+### Configuration
 
-Configuration comes from environment variables, all named like in the Python
-deployment so existing operations configuration transfers unchanged. `.env`
-(committed) holds the defaults and documents every variable; `.env.test`
+`.env` (committed) holds the defaults and documents every variable; `.env.test`
 overrides what the test suite needs (separate database
 `wocheneinkauf_test`, a privacy-notice operator). Put local overrides into
 `.env.local`, which is git-ignored.
@@ -63,15 +153,14 @@ overrides what the test suite needs (separate database
 (`test:prepare`) before running Pest, so no manual step is needed. `.ddev`
 also creates and grants the database on every `ddev start`.
 
-Two settings keep PHP workers free on small hosting packages:
-`WOCHENEINKAUF_EVENTS_PER_LIST` (default 4) and `WOCHENEINKAUF_EVENTS_TOTAL`
-(default 0, off) limit how many long polls (`GET /events`) may be open at the
-same time. A poll above a limit gets `429` with a `Retry-After` header. When
-`DEFAULT_URI` is an `https://` address, the server redirects every plain HTTP
-request to HTTPS; `make release` adds that redirect to the `public/.htaccess`
-of the release.
+### Database schema
 
-## Writing tests
+Doctrine migrations in `src/Migrations/` create the schema. Run them in the
+development project with `ddev exec bin/console doctrine:migrations:migrate -n`.
+On the server they run through the setup endpoint (see "Setup and updates"
+above).
+
+### Writing tests
 
 Pest is the test framework; every test folder (`tests/Api`, `tests/Unit`,
 `tests/Store`, `tests/Setup`) binds to `App\Tests\ApiTestCase`, which extends Symfony's
@@ -110,26 +199,23 @@ first test run `POST /setup/migrate` when `/healthz` reports `schema_outdated`.
 The same suite passes against the Python original, which shows that the tests
 describe the original's behaviour.
 
-## Web client
+### Web client
 
 `web/` holds the Vite/TypeScript client copied from the Python deployment
 (`web/e2e` and `web/test-server.mjs` included). Build it with
 `ddev exec npm run build --prefix web`; Vite writes the build to `app/web/`.
 
-## Setup
+### Checking a release locally
 
-Doctrine migrations in `src/Migrations/` create the schema. While a migration
-is pending, the API answers every request with `503 {"detail": "schema_outdated"}`;
-only the web shell and the setup endpoint stay available.
+`make release` assembles `var/release`, the production release for the upload.
+It needs the configuration in `deploy/.env.production.local` (copy it from
+`deploy/.env.production.local.example`).
 
-- Development: `ddev exec bin/console doctrine:migrations:migrate -n`.
-- Production: set `WOCHENEINKAUF_SETUP_TOKEN` (at least 32 characters, the
-  release build refuses a shorter one) and call
-  `POST {prefix}/setup/migrate` with the JSON body `{"token": "<token>"}`. It
-  answers `200 {"ok": true, "migrations": <n>}`, `401 {"detail": "unauthorized"}`
-  for a wrong token and `500 {"detail": "migration failed"}` when a migration
-  fails. Wrong tokens count in the `not_found` rate limit (30 per minute and
-  client, then `429`). Without a token the endpoint does not exist (404).
+`make release-stage` runs the built release the way the hoster does, with
+Apache 2.4 and php-fpm, in a second ddev project; `make test-e2e` runs the
+workflow tests against it, and `make release-unstage` stops and removes it.
+See "Check the release locally" in
+[`docs/08-deployment.md`](docs/08-deployment.md).
 
 ## Documentation
 
@@ -151,28 +237,6 @@ upstream version it is based on is pinned in `upstream.json`;
 this project changed itself. The procedure and the prompt for an update to a
 newer upstream version are in
 [`docs/09-upstream-sync.md`](docs/09-upstream-sync.md).
-
-## Deployment
-
-The server is deployed without SSH: `make release` assembles `var/release`
-with a production `vendor/` directory and the configuration from
-`deploy/.env.production.local` compiled into `.env.local.php`. The directory is
-uploaded over SFTP or FTPS into a fresh directory of a shared hosting account
-(Apache or compatible with `.htaccess`, PHP 8.4, one MariaDB database), and
-the document root is pointed at its `public/` directory. The database migrations run
-through `POST {prefix}/setup/migrate`, protected by `WOCHENEINKAUF_SETUP_TOKEN`.
-
-Requirements for the hoster, the upload order, the first setup, updates,
-rollback and logs are described in [`docs/08-deployment.md`](docs/08-deployment.md).
-The web client can be put behind a password while the API stays open for the
-apps: see "Password for the web client" in [`docs/08-deployment.md`](docs/08-deployment.md).
-
-GitHub Actions deploys as well. Every push runs the tests and builds a release
-with dummy values. A pushed tag such as `v1.2.0` builds the release with the
-secrets of the production environment, uploads it over FTP and runs the
-migration. A manual run of the workflow Deploy with the target `null` is a dry
-run of both steps. See "Deployment with GitHub Actions" in
-[`docs/08-deployment.md`](docs/08-deployment.md).
 
 ## License
 

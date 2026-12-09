@@ -1,8 +1,10 @@
 # API documentation
 
 This directory is the specification of the shopping-list API. It describes
-the existing Python implementation at `/home/carsten/Projects/wocheneinkauf-api-docker/`
-and the planned PHP port at `/home/carsten/Projects/wocheneinkauf-api/`.
+the Python reference implementation at
+[gitlab.com/wocheneinkauf/api](https://gitlab.com/wocheneinkauf/api) and the
+PHP port in this repository. `upstream.json` in the project root names the
+upstream version the specification was verified against.
 
 Read in order:
 
@@ -27,8 +29,7 @@ How the spec is used:
 - The wire format (statuses, `detail` strings, JSON shapes, headers) is
   normative. The portability notes name the implementation choices of the
   target stack; the open questions name what still needs a decision.
-- The spec does not modify the Python implementation. All changes stay in
-  this repository's `docs/` directory.
+- The spec does not modify the Python implementation.
 
 Regenerate checks:
 
@@ -37,5 +38,4 @@ npx -y @redocly/cli lint docs/02-openapi.yaml --config docs/redocly.yaml
 ```
 
 The Mermaid diagrams in `03-c4.md` and `04-state.md` render with
-`npx -y @mermaid-js/mermaid-cli` (see the task runbook for the Playwright
-Chromium setup).
+`npx -y @mermaid-js/mermaid-cli`; its PNG export downloads a Chromium.

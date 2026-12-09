@@ -1,9 +1,11 @@
 # Wocheneinkauf API specification
 
 This document is the normative specification of the Wocheneinkauf API, written
-from the Python reference implementation at `/home/carsten/Projects/wocheneinkauf-api-docker/`
-(`app/` plus `tests/`). The PHP port must reproduce the wire behaviour described
-here exactly; where the PHP implementation necessarily differs, the
+from the Python reference implementation at
+[gitlab.com/wocheneinkauf/api](https://gitlab.com/wocheneinkauf/api), tag `v0.0.5`
+(see `upstream.json`), and verified against its `app/` and `tests/` directories.
+The PHP implementation must reproduce the wire behaviour described here
+exactly; where it necessarily differs, the
 "Differences unavoidable in the target" section states it.
 
 Paths are written with the prefix `P`, where `P` is `WOCHENEINKAUF_API_PREFIX`
