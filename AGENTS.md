@@ -74,6 +74,43 @@ the team:
 - A commit message says what changed in one line, plus a sentence or two when
   the reason isn't obvious.
 
+
+## Changelog
+
+Every commit that changes what a user, an operator or the next developer gets
+from this project adds a line to `CHANGELOG.md` in the same commit: behaviour
+of the API or the web client, configuration, the release build, the
+deployment, the documentation, a dependency. Refactorings, new tests and
+comment changes need no line. A commit is complete when every staged change of
+the first kind has its line under *Unreleased*.
+
+A line says what changed for the reader, and why when the diff does not show
+it. It ends with the short hash of its commit in parentheses. The hash exists
+only after the commit, so write the line without it and add the hash with the
+next changelog commit or when you cut the release. Lines of one kind form a
+bold group below `### Own changes`, as in the `1.0.2` entry.
+
+```markdown
+## [Unreleased]
+
+### Synced from upstream
+
+Nothing pending. Upstream `v0.0.5` is the newest release tag, ... (or the
+changes taken over, each with the upstream tag, commit or merge request)
+
+### Own changes
+
+- What changed, for whom and why (`abc1234`).
+```
+
+A release turns *Unreleased* into a version: replace the heading by
+`## [MAJOR.MINOR.PATCH] — YYYY-MM-DD`, write the line
+``Based on upstream `<tag>` (`<short hash>`). No sync.`` below it (or the
+upstream version synced to), and start a new empty *Unreleased* section. A patch
+release fixes or documents, a minor release adds behaviour or a setting, a major
+release changes things incompatibly. Then tag as "Cut a release" in
+[`docs/08-deployment.md`](docs/08-deployment.md) describes: a pushed tag
+deploys.
 ## Code
 
 - Write a comment only for what the code can't say, such as a reason, a

@@ -27,13 +27,20 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
 ### Own changes
 
 - Pin of the upstream version (`upstream.json`), this changelog and the
-  sync procedure with its prompt (`docs/09-upstream-sync.md`).
+  sync procedure with its prompt (`docs/09-upstream-sync.md`) (2d8ffcd).
 - `tools/build-release.php` warns when the web client in `app/web/` is older
-  than its sources, because the release would ship that outdated client.
+  than its sources, because the release would ship that outdated client
+  (b7f15dd).
 - Attribution of the original project in `README.md` (section "License") and
-  in `LICENSE` (notice of the modified version above the original notice).
+  in `LICENSE` (notice of the modified version above the original notice)
+  (0f170a8).
 - The "Source code" link of the web client points at this repository, as the
-  AGPL requires for a modified version offered over a network.
+  AGPL requires for a modified version offered over a network (2371991).
+- `README.md` has a hosting part (requirements, deploy, configuration, setup
+  and updates) before the development part (ddev, quick start, tests). The
+  documentation index and the specification name the upstream repository
+  instead of local paths (48fe72f).
+- `AGENTS.md` holds the rule and the format for the entries of this changelog.
 
 ## [1.0.2] — 2026-12-09
 
