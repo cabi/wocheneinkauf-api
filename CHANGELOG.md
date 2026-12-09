@@ -26,6 +26,15 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
 
 ### Own changes
 
+Nothing yet.
+
+## [1.0.3] — 2026-12-09
+
+Based on upstream `v0.0.5` (`a7bc028`). No sync.
+
+
+### Own changes
+
 - Pin of the upstream version (`upstream.json`), this changelog and the
   sync procedure with its prompt (`docs/09-upstream-sync.md`) (2d8ffcd).
 - `tools/build-release.php` warns when the web client in `app/web/` is older
@@ -44,7 +53,7 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
   Symfony skeleton: the rules of the port (the Pest cases as the contract, the
   listener chain, exceptions, DBAL), ddev and Pest instead of commands this
   project does not have, Conventional Commits, and the rule and the template
-  for the entries of this changelog (5b3df7e).
+  for the entries of this changelog (5b3df7e, c2729cf).
 
 ## [1.0.2] — 2026-12-09
 
@@ -167,7 +176,8 @@ the browser settings", merge request !8).
 - Black-box workflow tests against a running Apache + php-fpm stage
   (`make test-e2e`).
 
-[Unreleased]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/cabi/wocheneinkauf-api/tree/v1.0.0
