@@ -40,7 +40,11 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
   and updates) before the development part (ddev, quick start, tests). The
   documentation index and the specification name the upstream repository
   instead of local paths (48fe72f).
-- `AGENTS.md` holds the rule and the format for the entries of this changelog.
+- `AGENTS.md` is rewritten for this project and replaces the text of the
+  Symfony skeleton: the rules of the port (the Pest cases as the contract, the
+  listener chain, exceptions, DBAL), ddev and Pest instead of commands this
+  project does not have, Conventional Commits, and the rule and the template
+  for the entries of this changelog (5b3df7e).
 
 ## [1.0.2] — 2026-12-09
 
