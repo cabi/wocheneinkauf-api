@@ -305,8 +305,9 @@ commented out, and a set variable writes it into the env file.
 | Variable | Content, as in section 2 |
 | --- | --- |
 | `DEFAULT_URI` | the address of the site, for example `https://www.example.org` |
-| `WOCHENEINKAUF_OPERATOR` | the operator named in the privacy notice |
-| `WOCHENEINKAUF_CONTACT` | the contact address named in the privacy notice |
+| `WOCHENEINKAUF_PRIVACY` | optional: `off` when the site serves no privacy notice (section 2). Unset keeps the `on` of the template |
+| `WOCHENEINKAUF_OPERATOR` | optional: the operator named in the privacy notice. Required while the notice is on |
+| `WOCHENEINKAUF_CONTACT` | optional: the contact address named in the privacy notice. Required while the notice is on |
 | `WOCHENEINKAUF_API_PREFIX` | the API prefix, usually `/` |
 | `TRUSTED_PROXIES` | the proxies that terminate TLS |
 | `FTP_REMOTE_DIR` | the installation directory on the server, for example `/INSTALLATION_DIR`. Default `/`, the top directory of the FTP account |
