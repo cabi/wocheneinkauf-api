@@ -6,7 +6,8 @@
 DirectoryIndex index.php
 
 # The release root denies every request (.htaccess written by tools/build-release.php);
-# this directory is the document root and grants access again.
+# this directory is the document root and grants access again, unless the release
+# build put the rules of a password for the web client in place of the line below.
 Require all granted
 
 # By default, Apache does not evaluate symbolic links if you did not enable this

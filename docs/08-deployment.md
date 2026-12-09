@@ -30,8 +30,9 @@ Both ways need the configuration of section 2 and use the same scripts in
   directory, so that the `.htaccess` files of the release are read:
   `public/.htaccess` switches on `mod_rewrite`, switches directory listings
   off (`Options -Indexes`, which needs `AllowOverride Options` like
-  `Options -MultiViews`) and grants access to the document root, because the
-  release root above it denies every request (next bullet). nginx needs the
+  `Options -MultiViews`) and grants access to the document root, or asks for
+  the password of the web client when one is configured (section 4), because
+  the release root above it denies every request (next bullet). nginx needs the
   same rules in the server block; this document does
   not cover it. 2.4.71 fixes three security problems, among them a critical
   one in `mod_http2` (CVE-2026-119618), see the
@@ -122,6 +123,12 @@ Mandatory:
 | `WOCHENEINKAUF_PRIVACY` | `on` together with `WOCHENEINKAUF_OPERATOR` (your name and address) and `WOCHENEINKAUF_CONTACT` (an e-mail address), or `off` when the privacy notice comes from `WOCHENEINKAUF_PRIVACY_FILE`. |
 | `WOCHENEINKAUF_SETUP_TOKEN` | a random string of at least 32 characters that allows the migration endpoint, for example from `ddev exec php -r 'echo bin2hex(random_bytes(16));'` (32 hexadecimal characters). The build refuses a shorter one. It is cleared after the setup, see section 6. |
 
+Optional:
+
+| Variable | Value |
+| --- | --- |
+| `WOCHENEINKAUF_HTPASSWD_FILE` | empty, the default: the web client is open. The absolute path of the password file on the server, outside `public/` (for example the installation directory and `/.htpasswd`), puts the web client behind a password. The API stays open. See section 4, "Password for the web client". |
+
 The other variables in the template carry the application defaults. Remove the
 `#` in front of a variable to change it.
 
@@ -177,11 +184,18 @@ The Make target runs `ddev exec php tools/build-release.php`. The script:
    the release root, into `var/` and into `var/images/`, and adds the redirect
    from HTTP to HTTPS to `public/.htaccess` when `DEFAULT_URI` is an
    `https://` address.
+7. writes the password file of the web client when one is configured: the
+   content of the environment variable `WOCHENEINKAUF_HTPASSWD` becomes
+   `.htpasswd` in the release root (mode `644`), and the `Require all granted`
+   line of `public/.htaccess` is replaced by the rules that ask for the
+   password on every path but the API (section 4, "Password for the web
+   client").
 
 The result is `var/release`. The script prints the file count and the size.
 Options: `--env-file=<file>` and `--out=<dir>` (inside `var/`). `--env-only`
-writes only `.env.local.php` into an existing release directory, after the same
-checks (section 4, "Rotate a secret"). `--help` lists the options.
+writes `.env.local.php` into an existing release directory, after the same
+checks (section 4, "Rotate a secret"), and the password file of the web client
+with its rules when the password is configured. `--help` lists the options.
 
 `var/release` holds `.env.local.php` with all secrets. Do not commit it, do
 not send it to anybody and delete old copies.
@@ -214,6 +228,15 @@ deep link like `/privacy` must reach `index.php` through the rewrite rules of
 `Location` that starts with `https://`. `make release-stage` can be repeated
 at any time. `make release-unstage` stops the project and removes its
 containers.
+
+`make release-stage WEB_PASSWORD=1` builds the release for the stage with the
+password for the web client on (section 4, "Password for the web client").
+The target builds with a copy of `deploy/.env.production.local` that has the
+line `WOCHENEINKAUF_HTPASSWD_FILE` for the stage, so the file itself stays as
+it is. The login on the stage is `e2e` with the password `e2e`. `make
+test-e2e WEB_PASSWORD=1` then runs the tests of the password
+(`tests/E2E/WebPasswordTest.php`) as well; without the variable they are
+skipped.
 
 The release takes `DATABASE_URL` from `.env.local.php`. The staging project
 sets the environment variable `DATABASE_URL` to its own database, and an
@@ -257,7 +280,8 @@ The artifact carries no secrets. The repository is public, so `build.yml`
 deletes `.env.local.php` right after the build, and the job `deploy` of
 `deploy.yml` writes the file again with `php tools/build-release.php
 --env-only`, from the secrets, after the download. `--env-only` runs the checks
-of the full build and writes nothing else.
+of the full build. It writes the env file and, when the password is
+configured, the password file of the web client (see below).
 
 ### The upload window
 
@@ -296,6 +320,7 @@ server.
 | `FTP_HOST` | `ftp://HOST` (explicit FTPS on port 21), `ftps://HOST` (implicit FTPS on port 990) or `sftp://HOST`. A host without a scheme is refused: plain FTP would send the password and the env file unencrypted |
 | `FTP_USER` | the user name of the FTP account |
 | `FTP_PASSWORD` | the password of the FTP account |
+| `WOCHENEINKAUF_HTPASSWD` | optional: the content of the password file of the web client, one line `USER:HASH` per user from `docker run --rm httpd:2.4-alpine htpasswd -nbBC 10 USER PASSWORD`. The password is on when `WOCHENEINKAUF_HTPASSWD_FILE` is set as well ("Password for the web client") |
 
 The variables are optional. An empty or missing variable keeps the value of
 `deploy/.env.production.local.example`. Every optional setting of the template
@@ -312,12 +337,58 @@ commented out, and a set variable writes it into the env file.
 | `TRUSTED_PROXIES` | the proxies that terminate TLS |
 | `FTP_REMOTE_DIR` | the installation directory on the server, for example `/INSTALLATION_DIR`. Default `/`, the top directory of the FTP account |
 | `WOCHENEINKAUF_EVENTS_TOTAL` | optional: the long polls all lists together may have open, `pm.max_children - 4` or below (section 1). Unset keeps the default of the template |
+| `WOCHENEINKAUF_HTPASSWD_FILE` | optional: the absolute path of the password file on the server, outside `public/`, for example `/INSTALLATION_DIR/.htpasswd`. The password is on when the secret `WOCHENEINKAUF_HTPASSWD` is set as well |
 
 `tools/render-production-env.php` writes these values into a copy of the
 template, and the workflow builds that copy. The script overwrites its target
 file. On a machine whose `deploy/.env.production.local` is filled in by hand,
 pass another target: `php tools/render-production-env.php
 deploy/.env.production.local.example /tmp/env.production.local`.
+
+### Password for the web client
+
+The web client (the shell, its assets, the service worker and the icons) can
+ask for a password, while every path of the API stays open, because the
+Android app and the CLI send no password. The password is off by default:
+nothing changes for an installation that does not configure it.
+
+What the password does and what it does not:
+
+- The API stays open. Anybody who knows the address can use the API within
+  the rate limits, exactly as the apps do. The password protects the web
+  client, not the data.
+- A share link opened in a browser asks for the password as well, because
+  the page belongs to the web client. The "Open in Android app" button
+  appears only after the page loaded.
+- An unknown path asks for the password too: the web client is protected by
+  default, the paths of the API are the exception.
+- The folder protection of the hoster is the wrong tool: it locks the API as
+  well, so the apps stop working. Use this password instead.
+- Choose a long password. The password file holds a bcrypt hash, and a weak
+  password is cracked quickly once somebody gets the file.
+
+Create the password file with:
+
+```sh
+docker run --rm httpd:2.4-alpine htpasswd -nbBC 10 USER PASSWORD
+```
+
+The command prints one line, `USER:` followed by the hash. Put the line into
+the secret `WOCHENEINKAUF_HTPASSWD`, one line per user, and the path of the
+file on the server into the variable `WOCHENEINKAUF_HTPASSWD_FILE`, for
+example the installation directory and `/.htpasswd` (next to
+`.env.local.php`, outside `public/`). The build refuses a path inside
+`public/` and a content that is not a password file. The release artifact
+carries no password file: the deployment job adds it with `--env-only`, like
+`.env.local.php`, and the upload puts it next to the env file with mode
+`644`.
+
+To rotate the password, put a new line into the secret and tag a release.
+To remove the password, empty the variable and deploy again.
+
+By hand: create the file with the command above, upload it into the release
+root with mode `644` and set `WOCHENEINKAUF_HTPASSWD_FILE` in
+`deploy/.env.production.local` (section 2) before `make release`.
 
 ### Cut a release
 
@@ -409,7 +480,9 @@ Upload over SFTP or FTPS, never over plain FTP: `.env.local.php` carries the
 database password, `APP_SECRET` and the setup token, and a replaced `index.php`
 or `vendor/` file gives an attacker control over the server. Use a client in
 binary mode that shows hidden files, or `.env.local.php`, `.htaccess` and
-`public/.htaccess` are easy to miss.
+`public/.htaccess` are easy to miss. A release with a password for the web
+client has a `.htpasswd` in its root as well: it belongs to the release root
+too, with mode `644` (section 4, "Password for the web client").
 
 Upload the **contents** of `var/release` into a fresh directory on the server,
 for example `/INSTALLATION_DIR/releases/2026-12-07`. `/INSTALLATION_DIR` is
@@ -678,3 +751,7 @@ the terminate phase fails the same way, so the body is printed twice.
 - Back up the database with the hoster's tool and `var/images` with the FTP
   client. A new release never contains data, so a backup stays valid across
   an update.
+- The password for the web client (section 4) protects the web client only,
+  not the API: anybody who knows the address can use the API within the rate
+  limits, as the apps do. Choose a long password: `.htpasswd` holds a bcrypt
+  hash, which a fast computer cracks quickly for a weak password.

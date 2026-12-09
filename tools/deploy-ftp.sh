@@ -17,6 +17,10 @@
 #                    directory that holds public/, config/ and app/. Default /.
 #   RELEASE_DIR      optional. The release to upload, default var/release.
 #
+# The password file of the web client (.htpasswd in the release root, written by
+# tools/build-release.php) is uploaded like every file of the release root and
+# gets mode 644 on the server. --env-only uploads the env file alone.
+#
 # The upload replaces the top-level entries of the release in FTP_REMOTE_DIR:
 # every directory is mirrored with --delete, every file is put. Everything else
 # in FTP_REMOTE_DIR stays, such as logs/ or .well-known/, so FTP_REMOTE_DIR can
@@ -170,6 +174,12 @@ done
 if [[ -f $release_dir/.env.local.php ]]; then
     chmod 600 "$release_dir/.env.local.php"
     commands+=("chmod 600 \"$(escape "$remote_root")/.env.local.php\"")
+fi
+# The password file of the web client gets the same mode there. Apache often runs
+# as another user than the FTP account, and --env-only leaves the file untouched.
+if [[ $env_only == false && -f $release_dir/.htpasswd ]]; then
+    chmod 644 "$release_dir/.htpasswd"
+    commands+=("chmod 644 \"$(escape "$remote_root")/.htpasswd\"")
 fi
 if [[ $env_only == false ]]; then
     commands+=("rm -rf \"$(escape "$remote_root")/var/cache/prod\"")

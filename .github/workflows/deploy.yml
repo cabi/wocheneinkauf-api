@@ -68,6 +68,8 @@ jobs:
       FTP_USER: ${{ secrets.FTP_USER }}
       FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
       FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
+      WOCHENEINKAUF_HTPASSWD: ${{ secrets.WOCHENEINKAUF_HTPASSWD }}
+      WOCHENEINKAUF_HTPASSWD_FILE: ${{ vars.WOCHENEINKAUF_HTPASSWD_FILE }}
     steps:
       - uses: actions/checkout@v7
 
@@ -101,7 +103,8 @@ jobs:
 
       - name: Write the env file into the release
         # Checks the configuration with the classes of the release, then writes
-        # .env.local.php with mode 0600 into var/release.
+        # .env.local.php with mode 0600 into var/release, and the password file
+        # of the web client with its rules when the secret and the variable are set.
         run: php tools/build-release.php --env-only
 
       - name: Show the deployment steps in the job summary

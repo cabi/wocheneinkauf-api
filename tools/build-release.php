@@ -27,7 +27,11 @@ use Symfony\Component\Dotenv\Exception\FormatException;
  * the server, and no .env file is part of it.
  *
  * --env-only writes .env.local.php into an existing release directory, after
- * the same checks, and copies nothing. The deployment pipeline
+ * the same checks, and copies nothing. With a password for the web client
+ * configured (WOCHENEINKAUF_HTPASSWD_FILE in the env file, its content in the
+ * environment variable WOCHENEINKAUF_HTPASSWD), both modes write the password
+ * file and its rules into the release as well
+ * (WebPassword::install()). The deployment pipeline
  * (docs/08-deployment.md, section "Deployment with GitHub Actions") keeps the
  * env file out of the release it passes around, because the file holds secrets.
  */
@@ -48,8 +52,9 @@ final class BuildRelease
           --out=<dir>        release directory, inside var/ (default: var/release);
                              with --env-only the directory of an existing release
           --build-web        run the web client build (npm run build in web/) first
-          --env-only         only write .env.local.php into the release directory,
-                             after the checks of the full build
+          --env-only         write .env.local.php into the release directory, after
+                             the checks of the full build, and the password file
+                             of the web client when one is configured
           -h, --help         show this help
 
         TXT;
@@ -236,6 +241,7 @@ final class BuildRelease
         self::compileEnvFile($env, $staging);
         ReleaseTree::copyApplication($projectDir, $staging);
         ReleaseTree::appendHttpsRedirect($staging.'/public', $env->variables['DEFAULT_URI'] ?? '');
+        WebPassword::install($staging, $env, WebPassword::content());
         $release = ReleaseTree::writeReleaseFile($staging.'/RELEASE', $projectDir, $env->path, $staging);
         foreach (['var/cache', 'var/log', 'var/images'] as $dir) {
             FileTools::mkdir($staging.'/'.$dir);
@@ -261,18 +267,21 @@ final class BuildRelease
         fwrite(STDOUT, $text);
     }
 
-    /** The --env-only mode: the env file of an existing release directory, nothing else. */
+    /** The --env-only mode: the env file of an existing release directory, plus the password for the web client when one is configured. */
     private static function writeEnvFile(string $projectDir, string $envFile, string $releaseDir): void
     {
         self::assertReadableFile($envFile, self::ENV_FILE_HINT);
         if (!is_file($releaseDir.'/vendor/autoload.php')) {
             throw new BuildException('vendor/autoload.php is missing in '.FileTools::displayPath($projectDir, $releaseDir).'. --env-only needs an existing release directory with its vendor/ directory.');
         }
-        self::compileEnvFile(EnvFile::read($envFile, $projectDir), $releaseDir);
-        fwrite(STDOUT, sprintf(
-            "Env file written: %s\n  Next: upload it into the release directory on the server, see docs/08-deployment.md.\n",
-            FileTools::displayPath($projectDir, $releaseDir.'/.env.local.php'),
-        ));
+        $env = EnvFile::read($envFile, $projectDir);
+        self::compileEnvFile($env, $releaseDir);
+        $passwordFile = WebPassword::install($releaseDir, $env, WebPassword::content());
+        $text = sprintf("Env file written: %s\n", FileTools::displayPath($projectDir, $releaseDir.'/.env.local.php'));
+        if (null !== $passwordFile) {
+            $text .= sprintf("Password file written: %s, with its rules in public/.htaccess\n", FileTools::displayPath($projectDir, $passwordFile));
+        }
+        fwrite(STDOUT, $text.sprintf("  Next: upload %s into the release directory on the server, see docs/08-deployment.md.\n", null === $passwordFile ? 'it' : 'them'));
     }
 
     /**
@@ -297,7 +306,11 @@ final class BuildRelease
 /** The production configuration: the env file that becomes .env.local.php on the server. */
 final readonly class EnvFile
 {
-    /** Variables the compiled container reads on every request. They may be empty. */
+    /**
+     * Variables the compiled container reads on every request. They may be empty.
+     * Every other variable is optional, WOCHENEINKAUF_HTPASSWD_FILE included:
+     * absent or empty means that the web client asks for no password.
+     */
     private const REQUIRED_KEYS = ['TRUSTED_PROXIES', 'WOCHENEINKAUF_API_PREFIX', 'WOCHENEINKAUF_SETUP_TOKEN'];
 
     /**
@@ -489,28 +502,11 @@ final readonly class EnvFile
         if (!str_starts_with($imagesDir, '/')) {
             throw new BuildException("WOCHENEINKAUF_IMAGES must be an absolute path or start with %kernel.project_dir%, got \"$imagesDir\".");
         }
-        if (str_starts_with(self::normalizePath($imagesDir).'/', self::normalizePath($projectDir.'/public').'/')) {
+        if (str_starts_with(FileTools::normalizePath($imagesDir).'/', FileTools::normalizePath($projectDir.'/public').'/')) {
             throw new BuildException('WOCHENEINKAUF_IMAGES points into the document root (public/), so uploaded photos would be downloadable. Move it outside public/, e.g. %kernel.project_dir%/var/images.');
         }
     }
 
-    /** Resolves "." and ".." segments of an absolute path. */
-    private static function normalizePath(string $path): string
-    {
-        $segments = [];
-        foreach (explode('/', $path) as $segment) {
-            if ($segment === '' || $segment === '.') {
-                continue;
-            }
-            if ($segment === '..' && $segments !== []) {
-                array_pop($segments);
-                continue;
-            }
-            $segments[] = $segment;
-        }
-
-        return '/'.implode('/', $segments);
-    }
 }
 
 /** The files of the release directory: vendor/, the application files and the final scan. */
@@ -738,6 +734,161 @@ final class ReleaseTree
 
 }
 
+/**
+ * The password in front of the web client (docs/08-deployment.md, "Password
+ * for the web client"): a password file in the release root and rules in
+ * public/.htaccess that ask every request but the API for a password, because
+ * the Android app and the CLI send none. Apache ORs a plain "Require all
+ * granted" with a "Require valid-user" of the same context, so the rules
+ * replace the grant.
+ */
+final class WebPassword
+{
+    private const MARKER = '# Added by tools/build-release.php because WOCHENEINKAUF_HTPASSWD_FILE is set:';
+
+    /** The rules that replace "Require all granted" in public/.htaccess; <file> and <regex-prefix> are filled in. */
+    private const RULES = '# Added by tools/build-release.php because WOCHENEINKAUF_HTPASSWD_FILE is set:'."\n"
+
+        ."# the web client asks for a password, the API stays open for the apps (the\n"
+        ."# Android app and the CLI send none). An unknown path asks for the password.\n"
+        ."AuthType Basic\n"
+        ."AuthName \"Wocheneinkauf\"\n"
+        ."AuthUserFile \"<file>\"\n"
+        ."\n"
+        ."# Request paths of the API (docs/02-openapi.yaml) under the API prefix need\n"
+        ."# no password; ? covers query strings. The rewrite hands the request to\n"
+        ."# index.php as an internal redirect, which renames the variable to\n"
+        ."# REDIRECT_WEK_API_REQUEST, so both names pass.\n"
+        ."SetEnvIf Request_URI \"^<regex-prefix>/(healthz|info|words|privacy|lists|list|items|photos|images|events|bundles|bundle|setup)(/|\\?|$)\" WEK_API_REQUEST\n"
+        ."<RequireAny>\n"
+        ."    Require env WEK_API_REQUEST REDIRECT_WEK_API_REQUEST\n"
+        ."</RequireAny>\n"
+        ."<RequireAny>\n"
+        ."    Require valid-user\n"
+        .'</RequireAny>';
+
+    /** The content of the password file as the pipeline passes it: one or more lines USER:HASH, or nothing. */
+    public static function content(): string
+    {
+        $content = getenv('WOCHENEINKAUF_HTPASSWD');
+
+        return false === $content ? '' : $content;
+    }
+
+    /**
+     * Writes .htpasswd into the release root and the rules into public/.htaccess
+     * when the env file names the password file (WOCHENEINKAUF_HTPASSWD_FILE)
+     * and $content holds its lines. Nothing is written before every check has
+     * passed.
+     *
+     * Returns the password file of the release, or null when no password is configured.
+     */
+    public static function install(string $releaseDir, EnvFile $env, string $content): ?string
+    {
+        $file = trim($env->variables['WOCHENEINKAUF_HTPASSWD_FILE'] ?? '');
+        $content = trim($content);
+
+        if ('' === $file && '' === $content) {
+            return null;
+        }
+        if ('' === $content) {
+            throw new BuildException('WOCHENEINKAUF_HTPASSWD_FILE is set, but WOCHENEINKAUF_HTPASSWD is empty: the web client would ask for a password nobody has. Put the password file there (htpasswd -nbB USER PASSWORD).');
+        }
+        if ('' === $file) {
+            throw new BuildException('WOCHENEINKAUF_HTPASSWD is set, but WOCHENEINKAUF_HTPASSWD_FILE is empty: the password file would not be used. Set the path of the file on the server, outside public/, or remove the password.');
+        }
+
+        $file = self::fileOnServer($file);
+        if (!self::isPasswordFile($content)) {
+            throw new BuildException('WOCHENEINKAUF_HTPASSWD is not a password file: expected lines like USER:HASH from htpasswd -nbB USER PASSWORD.');
+        }
+
+        $htaccessFile = $releaseDir.'/public/.htaccess';
+        $htaccess = file_get_contents($htaccessFile);
+        if (false === $htaccess) {
+            throw new BuildException("Cannot read $htaccessFile.");
+        }
+        $htaccess = self::rules($htaccess, $file, $env->variables['WOCHENEINKAUF_API_PREFIX'] ?? '/', $htaccessFile);
+
+        // 0644: Apache often runs as another user than the FTP account. The
+        // hash is not downloadable: the file lies outside public/, and the
+        // .htaccess of the release root denies every request.
+        FileTools::writeFile($releaseDir.'/.htpasswd', $content."\n");
+        FileTools::writeFile($htaccessFile, $htaccess);
+
+        return $releaseDir.'/.htpasswd';
+    }
+
+    /** The normalized path of the password file: absolute and outside public/, the directory the web server delivers. */
+    private static function fileOnServer(string $file): string
+    {
+        if (!str_starts_with($file, '/')) {
+            throw new BuildException("WOCHENEINKAUF_HTPASSWD_FILE must be an absolute path on the server, got \"$file\".");
+        }
+        $file = FileTools::normalizePath($file);
+        if (str_ends_with($file, '/public') || str_contains($file, '/public/')) {
+            throw new BuildException('WOCHENEINKAUF_HTPASSWD_FILE must be outside public/, the document root is downloadable. Put the file in the release root, next to .env.local.php.');
+        }
+
+        return $file;
+    }
+
+    /** At least one entry, and every line that is neither empty nor a comment has the form USER:HASH, as htpasswd writes it. */
+    private static function isPasswordFile(string $content): bool
+    {
+        $entries = 0;
+        foreach (explode("\n", $content) as $line) {
+            if ('' === $line || str_starts_with($line, '#')) {
+                continue;
+            }
+            if (1 !== preg_match('/^[A-Za-z0-9_.@-]+:\S+$/', $line)) {
+                return false;
+            }
+            ++$entries;
+        }
+
+        return $entries > 0;
+    }
+
+    /**
+     * The content of public/.htaccess with the rules in place of
+     * "Require all granted". The marker starts the block, so --env-only over a
+     * release that has the block already replaces it instead of adding a second one.
+     */
+    private static function rules(string $htaccess, string $htpasswdFile, string $apiPrefix, string $htaccessFile): string
+    {
+        // "/" is the empty prefix: the API paths start with "/". A prefix is
+        // optional in the pattern: /shop/healthz and /healthz both pass.
+        $prefix = preg_quote(rtrim($apiPrefix, '/'), '~');
+        $block = str_replace(['<file>', '<regex-prefix>'], [$htpasswdFile, '' === $prefix ? '' : "($prefix)?"], self::RULES);
+        $marker = strpos($htaccess, self::MARKER);
+
+        if (false !== $marker) {
+            return self::replaceBlock($htaccess, $block, $marker, $htaccessFile);
+        }
+
+        $grant = "\nRequire all granted\n";
+        $count = substr_count($htaccess, $grant);
+        if (1 !== $count) {
+            throw new BuildException("Expected exactly one \"Require all granted\" line in $htaccessFile, found $count, so the password rules cannot replace it.");
+        }
+
+        return str_replace($grant, "\n".$block."\n", $htaccess);
+    }
+
+    /** The block of an earlier run ends with its second </RequireAny>; the rest of the file stays. */
+    private static function replaceBlock(string $htaccess, string $block, int $marker, string $htaccessFile): string
+    {
+        $firstEnd = strpos($htaccess, '</RequireAny>', $marker);
+        $end = false === $firstEnd ? false : strpos($htaccess, '</RequireAny>', $firstEnd + 1);
+        if (false === $end) {
+            throw new BuildException("Cannot find the end of the password block in $htaccessFile. Restore the file from the repository and build again.");
+        }
+
+        return substr($htaccess, 0, $marker).$block.substr($htaccess, $end + \strlen('</RequireAny>'));
+    }
+}
+
 /** Files, directories and external commands of the build. */
 final class FileTools
 {
@@ -857,6 +1008,24 @@ final class FileTools
         exec('git -C '.escapeshellarg($projectDir).' '.$arguments.' 2>/dev/null', $lines, $exitCode);
 
         return $exitCode === 0 ? trim(implode("\n", $lines)) : null;
+    }
+
+    /** Resolves "." and ".." segments of an absolute path. */
+    public static function normalizePath(string $path): string
+    {
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..' && $segments !== []) {
+                array_pop($segments);
+                continue;
+            }
+            $segments[] = $segment;
+        }
+
+        return '/'.implode('/', $segments);
     }
 
     /** A path relative to the project directory when it lies inside it. */

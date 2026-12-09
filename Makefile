@@ -8,13 +8,25 @@ SOURCE ?= ../wocheneinkauf-api-docker
 STAGE_DIR ?= var/stage
 STAGE_PROJECT = wocheneinkauf-api-stage
 STAGE_URL = https://$(STAGE_PROJECT).ddev.site
+# The release directory inside the stage project: ddev mounts STAGE_DIR at
+# STAGE_MOUNT of the web container.
+STAGE_APP = app
+STAGE_APP_DIR = $(STAGE_DIR)/$(STAGE_APP)
+STAGE_MOUNT = /var/www/html
+STAGE_PASSWORD_FILE = $(STAGE_MOUNT)/$(STAGE_APP)/.htpasswd
+# WEB_PASSWORD=1 builds the release with a password for the web client
+# (docs/08-deployment.md, "Password for the web client"): the login is e2e:e2e,
+# the hash lives in tests/E2E. The API stays open.
+WEB_PASSWORD ?=
+PASSWORD_ON = $(filter 1,$(WEB_PASSWORD))
+WEB_PASSWORD_HASH = $(shell sed -n "s/^    public const HASH = '\(.*\)';$$/\1/p" tests/E2E/WebPassword.php)
 E2E_URL ?= $(STAGE_URL)
 E2E_WRITE_LIMIT ?=
 E2E_FILTER ?= ## optional --filter for the workflow tests (for example parallel)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help start stop restart logs ssh test test-prepare phpstan phpmd qa coverage build release release-stage release-unstage install
+.PHONY: help start stop restart logs ssh test test-prepare phpstan phpmd qa coverage build release stage-password-env release-stage release-unstage install
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -41,9 +53,9 @@ install: ## Install PHP and frontend dependencies
 test: ## Create the test database and run the test suite (Pest)
 	$(DDEV) composer test
 
-test-e2e: ## Workflow tests over HTTP against a running server (E2E_URL, default: the staging project)
+test-e2e: ## Workflow tests over HTTP against a running server (E2E_URL, default: the staging project; WEB_PASSWORD=1 when the stage asks for the password)
 	@token=$$(sed -n 's/^WOCHENEINKAUF_SETUP_TOKEN=//p' deploy/.env.production.local | sed -E "s/^(['\"])(.*)\1$$/\2/"); \
-	$(DDEV) exec "WOCHENEINKAUF_E2E_URL='$(E2E_URL)' WOCHENEINKAUF_E2E_TOKEN='$$token' WOCHENEINKAUF_E2E_WRITE_LIMIT='$(E2E_WRITE_LIMIT)' vendor/bin/pest --group e2e$(if $(E2E_FILTER), --filter '$(E2E_FILTER)',)"
+	$(DDEV) exec "WOCHENEINKAUF_E2E_URL='$(E2E_URL)' WOCHENEINKAUF_E2E_TOKEN='$$token' WOCHENEINKAUF_E2E_WRITE_LIMIT='$(E2E_WRITE_LIMIT)'$(if $(PASSWORD_ON), E2E_WEB_PASSWORD='$(WEB_PASSWORD)') vendor/bin/pest --group e2e$(if $(E2E_FILTER), --filter '$(E2E_FILTER)',)"
 
 test-prepare: ## Create the test database
 	$(DDEV) composer test:prepare
@@ -69,13 +81,30 @@ coverage: ## Map the Pest cases to the pytest functions (needs SOURCE=<python ch
 build: ## Build the web client into app/web
 	$(DDEV) exec npm run build --prefix web
 
-release: ## Build the release for the FTP upload into var/release (docs/08-deployment.md)
-	$(DDEV) exec php tools/build-release.php
+# The env file of the build. With WEB_PASSWORD=1 it is the copy that
+# stage-password-env writes, and HTPASSWD holds the hash of the test login e2e.
+ENV_FILE ?= deploy/.env.production.local
+STAGE_ENV_FILE = $(STAGE_DIR)/env.web-password
+RELEASE_ENV_FILE = $(if $(PASSWORD_ON),$(STAGE_ENV_FILE),$(ENV_FILE))
+HTPASSWD = $(if $(PASSWORD_ON),$(WEB_PASSWORD_HASH),)
+# The hash contains "$", which a shell expands inside double quotes: the host
+# shell that runs this recipe and the shell ddev exec starts in the container.
+# A shell variable hands the hash to the first, single quotes to the second.
+export HTPASSWD
 
-release-stage: release ## Serve var/release with Apache and php-fpm in the staging project and run the first setup (https://wocheneinkauf-api-stage.ddev.site)
+release: $(if $(PASSWORD_ON),stage-password-env) ## Build the release for the FTP upload into var/release (docs/08-deployment.md)
+	$(DDEV) exec "WOCHENEINKAUF_HTPASSWD='$$HTPASSWD' php tools/build-release.php --env-file='$(RELEASE_ENV_FILE)'"
+
+# The env file of the stage with the password on: the operator's env file plus the
+# path of the password file inside the stage container. The operator's file is not edited.
+stage-password-env:
+	@{ cat $(ENV_FILE); echo; echo "# make release-stage WEB_PASSWORD=1: the password file of the web client, in the mounted release directory."; echo "WOCHENEINKAUF_HTPASSWD_FILE=$(STAGE_PASSWORD_FILE)"; } > $(STAGE_ENV_FILE)
+	@chmod 600 $(STAGE_ENV_FILE)
+
+release-stage: release ## Serve var/release with Apache and php-fpm in the staging project and run the first setup (https://wocheneinkauf-api-stage.ddev.site). WEB_PASSWORD=1 asks for the password e2e:e2e
 	@mkdir -p $(STAGE_DIR)/.ddev
-	@if command -v rsync >/dev/null 2>&1; then rsync -a --delete var/release/ $(STAGE_DIR)/app/; \
-	else rm -rf $(STAGE_DIR)/app && cp -a var/release $(STAGE_DIR)/app; fi
+	@if command -v rsync >/dev/null 2>&1; then rsync -a --delete var/release/ $(STAGE_APP_DIR)/; \
+	else rm -rf $(STAGE_APP_DIR) && cp -a var/release $(STAGE_APP_DIR); fi
 	cp deploy/stage/config.yaml $(STAGE_DIR)/.ddev/config.yaml
 # ddev asks whether to use the nested project in var/stage until it is registered, so the answer is piped in.
 	cd $(STAGE_DIR) && echo y | $(DDEV) start

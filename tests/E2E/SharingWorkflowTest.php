@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Tests\E2E\E2ETestCase;
+use App\Tests\E2E\WebPassword;
 
 describe('sharing', function () {
     /*
@@ -70,7 +71,7 @@ describe('sharing', function () {
         $base = \is_string($shareUrl) && '' !== $shareUrl ? (preg_replace('/[#?].*$/', '', $shareUrl) ?? $shareUrl) : E2ETestCase::baseUrl();
 
         // A browser follows redirects when it opens the link.
-        $shell = E2ETestCase::request('GET', rtrim($base, '/').'/', ['maxRedirects' => 5]);
+        $shell = E2ETestCase::request('GET', rtrim($base, '/').'/', ['maxRedirects' => 5] + WebPassword::auth());
 
         // The original answers 503 when the web client is not built; the shell is HTML either way.
         expect($shell->status)->toBeIn([200, 503]);

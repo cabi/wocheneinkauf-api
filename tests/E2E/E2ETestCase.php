@@ -26,7 +26,10 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * WOCHENEINKAUF_E2E_TOKEN is the setup token. When /healthz reports a pending
  * migration, the first test calls POST /setup/migrate once per PHP process.
  *
- * @phpstan-type Options array{json?: array<string, mixed>, raw?: string, query?: array<string, string>, headers?: array<string, string>, maxRedirects?: int}
+ * E2E_WEB_PASSWORD=1 says that the web client asks for the password of the
+ * stage: WebPasswordTest runs then, and a request to a web path sends the login
+ * with the options of WebPassword::auth() (tests/E2E/WebPassword.php).
+ * @phpstan-type Options array{json?: array<string, mixed>, raw?: string, query?: array<string, string>, headers?: array<string, string>, maxRedirects?: int, auth?: string}
  */
 #[Group('e2e')]
 /*
@@ -368,6 +371,10 @@ abstract class E2ETestCase extends TestCase
 
         if (isset($options['maxRedirects'])) {
             $symfony['max_redirects'] = $options['maxRedirects'];
+        }
+
+        if (isset($options['auth'])) {
+            $symfony['auth_basic'] = $options['auth'];
         }
 
         return $symfony;

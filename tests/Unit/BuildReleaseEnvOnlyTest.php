@@ -2,13 +2,15 @@
 
 declare(strict_types=1);
 
+use App\Tests\E2E\WebPassword;
 use PHPUnit\Framework\Assert;
 
 /*
  * tools/build-release.php --env-only (docs/08-deployment.md, "Deployment with
  * GitHub Actions"): writes .env.local.php into an existing release directory
  * and does nothing else. The pipeline needs the mode because its artifact
- * carries no env file.
+ * carries no env file. With a password for the web client configured, the mode
+ * writes the password file and its rules as well (the second describe block).
  *
  * The script runs as its own PHP process: main() loads vendor/autoload.php,
  * which the test process has loaded already.
@@ -46,13 +48,18 @@ function envOnlyRelease(bool $withAutoloader, string $appDebug = '0'): string
 }
 
 /**
- * Runs the build with --env-only on the test release. The output has stdout and stderr.
+ * Runs the build with --env-only on the test release, with the given variable
+ * assignments in front of the command, the way the pipeline sets its
+ * environment. The output has stdout and stderr.
+ *
+ * @param list<string> $environment
  *
  * @return array{output: string, code: int}
  */
-function envOnlyBuild(string $dir): array
+function runBuild(string $dir, array $environment = []): array
 {
     $command = implode(' ', [
+        ...$environment,
         escapeshellarg(PHP_BINARY),
         escapeshellarg(dirname(__DIR__, 2).'/tools/build-release.php'),
         '--env-only',
@@ -79,12 +86,38 @@ function envOnlyRemove(string $dir): void
     }
     Assert::assertTrue(rmdir($dir), "removed: $dir");
 }
+/**
+ * A release directory for the password tests: its public/.htaccess is the one
+ * of the repository, which the full build copies unchanged, and its env file
+ * names the password file on the server when $passwordFile is not null.
+ */
+function passwordRelease(?string $passwordFile = '/srv/www/example/.htpasswd'): string
+{
+    $dir = envOnlyRelease(withAutoloader: true);
+    Assert::assertTrue(mkdir($dir.'/public', 0775), 'the document root of the test release is created');
+    Assert::assertTrue(copy(dirname(__DIR__, 2).'/public/.htaccess', $dir.'/public/.htaccess'), 'public/.htaccess of the repository is copied');
+    if (null !== $passwordFile) {
+        Assert::assertNotFalse(file_put_contents($dir.'/production.env', "\nWOCHENEINKAUF_HTPASSWD_FILE=$passwordFile\n", FILE_APPEND), 'the password file is configured in the env file');
+    }
+
+    return $dir;
+}
+
+/**
+ * Runs the build with $htpasswd as the content of the password file, in the environment variable of the pipeline.
+ *
+ * @return array{output: string, code: int}
+ */
+function passwordBuild(string $dir, string $htpasswd): array
+{
+    return runBuild($dir, ['WOCHENEINKAUF_HTPASSWD='.escapeshellarg($htpasswd)]);
+}
 
 describe('tools/build-release.php --env-only', function (): void {
     it('writes .env.local.php into the given release directory, readable by its owner only', function (): void {
         $dir = envOnlyRelease(withAutoloader: true);
 
-        $result = envOnlyBuild($dir);
+        $result = runBuild($dir);
 
         expect($result['code'])->toBe(0, $result['output']);
         $file = $dir.'/.env.local.php';
@@ -100,7 +133,7 @@ describe('tools/build-release.php --env-only', function (): void {
     it('checks the env file like the full build does', function (): void {
         $dir = envOnlyRelease(withAutoloader: true, appDebug: '1');
 
-        $result = envOnlyBuild($dir);
+        $result = runBuild($dir);
 
         expect($result['code'])->toBe(1);
         Assert::assertStringContainsString('build-release: The configuration would make the application refuse to start:', $result['output']);
@@ -111,7 +144,7 @@ describe('tools/build-release.php --env-only', function (): void {
     it('refuses a directory without the autoloader of a release', function (): void {
         $dir = envOnlyRelease(withAutoloader: false);
 
-        $result = envOnlyBuild($dir);
+        $result = runBuild($dir);
 
         expect($result['code'])->toBe(1);
         Assert::assertStringContainsString('build-release: vendor/autoload.php is missing', $result['output']);
@@ -119,6 +152,139 @@ describe('tools/build-release.php --env-only', function (): void {
     });
 });
 
+describe('tools/build-release.php, password for the web client', function (): void {
+    it('writes nothing when no password is configured', function (?string $passwordFile): void {
+        $dir = passwordRelease($passwordFile);
+
+        $result = runBuild($dir);
+
+        expect($result['code'])->toBe(0, $result['output']);
+        Assert::assertFileExists($dir.'/.env.local.php');
+        Assert::assertFileDoesNotExist($dir.'/.htpasswd');
+        Assert::assertFileEquals(dirname(__DIR__, 2).'/public/.htaccess', $dir.'/public/.htaccess', 'public/.htaccess is untouched');
+        Assert::assertStringNotContainsString('Password file', $result['output']);
+    })->with(['absent' => null, 'empty' => '']);
+
+    it('refuses a configured password file without a password', function (): void {
+        $dir = passwordRelease();
+
+        $result = runBuild($dir, ['WOCHENEINKAUF_HTPASSWD=']);
+
+        expect($result['code'])->toBe(1);
+        Assert::assertStringContainsString('build-release: WOCHENEINKAUF_HTPASSWD_FILE is set, but WOCHENEINKAUF_HTPASSWD is empty: the web client would ask for a password nobody has.', $result['output']);
+        Assert::assertFileDoesNotExist($dir.'/.htpasswd');
+        Assert::assertFileEquals(dirname(__DIR__, 2).'/public/.htaccess', $dir.'/public/.htaccess', 'public/.htaccess is untouched');
+    });
+
+    it('refuses a password without the path of the file', function (): void {
+        $dir = passwordRelease(null);
+
+        $result = passwordBuild($dir, WebPassword::HASH);
+
+        expect($result['code'])->toBe(1);
+        Assert::assertStringContainsString('build-release: WOCHENEINKAUF_HTPASSWD is set, but WOCHENEINKAUF_HTPASSWD_FILE is empty: the password file would not be used.', $result['output']);
+        Assert::assertFileDoesNotExist($dir.'/.htpasswd');
+    });
+
+    it('refuses a relative path of the password file', function (): void {
+        $dir = passwordRelease('srv/www/example/.htpasswd');
+
+        $result = passwordBuild($dir, WebPassword::HASH);
+
+        expect($result['code'])->toBe(1);
+        Assert::assertStringContainsString('build-release: WOCHENEINKAUF_HTPASSWD_FILE must be an absolute path on the server, got "srv/www/example/.htpasswd".', $result['output']);
+    });
+
+    it('refuses a password file inside public/, the document root', function (string $passwordFile): void {
+        $dir = passwordRelease($passwordFile);
+
+        $result = passwordBuild($dir, WebPassword::HASH);
+
+        expect($result['code'])->toBe(1);
+        Assert::assertStringContainsString('build-release: WOCHENEINKAUF_HTPASSWD_FILE must be outside public/, the document root is downloadable.', $result['output']);
+        Assert::assertFileDoesNotExist($dir.'/.htpasswd');
+    })->with([
+        '/srv/www/example/public/.htpasswd',
+        '/srv/www/example/public',
+        '/srv/www/example/public/../public/.htpasswd',
+        '/srv/www/example/./public/.htpasswd',
+    ]);
+
+    it('refuses content that is not a password file', function (string $htpasswd): void {
+        $dir = passwordRelease();
+
+        $result = passwordBuild($dir, $htpasswd);
+
+        expect($result['code'])->toBe(1);
+        Assert::assertStringContainsString('build-release: WOCHENEINKAUF_HTPASSWD is not a password file: expected lines like USER:HASH from htpasswd -nbB USER PASSWORD.', $result['output']);
+        Assert::assertFileDoesNotExist($dir.'/.htpasswd');
+    })->with([
+        'no colon' => 'e2e',
+        'no hash' => 'e2e:',
+        'a space in the hash' => 'e2e:hash with a space',
+        'a comment only' => '# a comment',
+        'one bad line' => WebPassword::HASH."\ne2e:hash with a space",
+    ]);
+
+    it('writes .htpasswd next to .env.local.php and replaces the grant in public/.htaccess', function (): void {
+        $dir = passwordRelease();
+
+        $result = passwordBuild($dir, "\n# a comment\n".WebPassword::HASH."\n\n");
+
+        expect($result['code'])->toBe(0, $result['output']);
+        $file = $dir.'/.htpasswd';
+        Assert::assertFileExists($file);
+        Assert::assertSame(0644, fileperms($file) & 0777, 'the mode of the password file');
+        Assert::assertSame("# a comment\n".WebPassword::HASH."\n", (string) file_get_contents($file));
+        $htaccess = (string) file_get_contents($dir.'/public/.htaccess');
+        Assert::assertStringContainsString('AuthType Basic'."\n".'AuthName "Wocheneinkauf"'."\n".'AuthUserFile "/srv/www/example/.htpasswd"', $htaccess);
+        Assert::assertStringContainsString('SetEnvIf Request_URI "^/(healthz|info|words|privacy|lists|list|items|photos|images|events|bundles|bundle|setup)(/|\?|$)" WEK_API_REQUEST', $htaccess);
+        Assert::assertStringContainsString("<RequireAny>\n    Require env WEK_API_REQUEST REDIRECT_WEK_API_REQUEST\n</RequireAny>\n<RequireAny>\n    Require valid-user\n</RequireAny>", $htaccess);
+        Assert::assertDoesNotMatchRegularExpression('/^Require all granted$/m', $htaccess, 'the grant is gone');
+        // The rules replace the grant line only: everything before and after it stays.
+        [$before, $after] = explode("\nRequire all granted\n", (string) file_get_contents(dirname(__DIR__, 2).'/public/.htaccess'));
+        Assert::assertTrue(str_starts_with($htaccess, $before."\n") && str_ends_with($htaccess, "\n".$after), 'everything before and after the grant line stays');
+        Assert::assertStringContainsString('Password file written: ', $result['output']);
+    });
+
+    it('keeps the API prefix in the regular expression of the API paths', function (): void {
+        $dir = passwordRelease();
+        $envFile = $dir.'/production.env';
+        Assert::assertNotFalse(file_put_contents($envFile, str_replace('WOCHENEINKAUF_API_PREFIX=/', 'WOCHENEINKAUF_API_PREFIX=/shop', (string) file_get_contents($envFile))));
+
+        $result = passwordBuild($dir, WebPassword::HASH);
+
+        expect($result['code'])->toBe(0, $result['output']);
+        Assert::assertStringContainsString('SetEnvIf Request_URI "^('.preg_quote('/shop', '~').')?/(healthz|', (string) file_get_contents($dir.'/public/.htaccess'));
+    });
+
+    it('replaces the block of an earlier run instead of adding a second one', function (): void {
+        $dir = passwordRelease();
+        expect(passwordBuild($dir, WebPassword::HASH)['code'])->toBe(0);
+        $first = (string) file_get_contents($dir.'/public/.htaccess');
+        $envFile = $dir.'/production.env';
+        Assert::assertNotFalse(file_put_contents($envFile, str_replace('/srv/www/example/.htpasswd', '/srv/www/other/.htpasswd', (string) file_get_contents($envFile))));
+
+        $result = passwordBuild($dir, 'other:hash');
+
+        expect($result['code'])->toBe(0, $result['output']);
+        $second = (string) file_get_contents($dir.'/public/.htaccess');
+        Assert::assertSame(1, substr_count($second, 'AuthUserFile '), 'one block');
+        Assert::assertSame($first, str_replace('/srv/www/other/.htpasswd', '/srv/www/example/.htpasswd', $second), 'the block is replaced, the rest stays');
+        Assert::assertSame("other:hash\n", (string) file_get_contents($dir.'/.htpasswd'));
+    });
+
+    it('refuses a public/.htaccess without exactly one grant line', function (): void {
+        $dir = passwordRelease();
+        Assert::assertNotFalse(file_put_contents($dir.'/public/.htaccess', "# No grant line.\n"));
+
+        $result = passwordBuild($dir, WebPassword::HASH);
+
+        expect($result['code'])->toBe(1);
+        Assert::assertStringContainsString('build-release: Expected exactly one "Require all granted" line in ', $result['output']);
+        Assert::assertFileDoesNotExist($dir.'/.htpasswd', 'the password file is written only after every check');
+    });
+});
 afterEach(function (): void {
     envOnlyRemove(dirname(__DIR__, 2).'/'.ENV_ONLY_DIR);
 });

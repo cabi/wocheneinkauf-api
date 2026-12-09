@@ -153,6 +153,8 @@ through `POST {prefix}/setup/migrate`, protected by `WOCHENEINKAUF_SETUP_TOKEN`.
 
 Requirements for the hoster, the upload order, the first setup, updates,
 rollback and logs are described in [`docs/08-deployment.md`](docs/08-deployment.md).
+The web client can be put behind a password while the API stays open for the
+apps: see "Password for the web client" in [`docs/08-deployment.md`](docs/08-deployment.md).
 
 GitHub Actions deploys as well. Every push runs the tests and builds a release
 with dummy values. A pushed tag such as `v1.2.0` builds the release with the
