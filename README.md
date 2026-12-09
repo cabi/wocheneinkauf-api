@@ -141,6 +141,16 @@ Python suite is missing from the map. The behaviour that differs on purpose is
 listed in [`docs/01-spec.md`](docs/01-spec.md) under "Differences unavoidable
 in the target".
 
+## Upstream
+
+This project is a port of the Python implementation at
+[gitlab.com/wocheneinkauf/api](https://gitlab.com/wocheneinkauf/api). The
+upstream version it is based on is pinned in `upstream.json`;
+`CHANGELOG.md` lists what was taken over from each upstream version and what
+this project changed itself. The procedure and the prompt for an update to a
+newer upstream version are in
+[`docs/09-upstream-sync.md`](docs/09-upstream-sync.md).
+
 ## Deployment
 
 The server is deployed without SSH: `make release` assembles `var/release`

@@ -1,0 +1,10 @@
+{
+  "repository": "https://gitlab.com/wocheneinkauf/api.git",
+  "tag": "v0.0.5",
+  "commit": "a7bc0285b4d84a5cd44629b24b39a4073e4b3c4b",
+  "commit_date": "2026-11-30",
+  "based_on_since": "2026-12-06",
+  "verified": "2026-12-09",
+  "changelog": "CHANGELOG.md",
+  "process": "docs/09-upstream-sync.md"
+}
