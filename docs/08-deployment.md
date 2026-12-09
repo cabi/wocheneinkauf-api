@@ -293,8 +293,12 @@ in `FTP_REMOTE_DIR` stays, for example `logs/` or `.well-known/`, so
 points there. Entries of an earlier release that the new release no longer has
 stay as well; remove them by hand. That is the installation of section 5 whose
 document root does not change. When every release gets its own directory and
-the document root has to be switched (section 5), upload by hand: the workflow
+document root has to be switched (section 5), upload by hand: the workflow
 runs the migration right after the upload and would reach the previous release.
+The order within the upload matters as well: the directories are mirrored
+first, `public/` as the last one, then the files are put. The password file
+of the web client (section 4) is put right before `public/`, because its
+`.htaccess` refers to the file and Apache answers `500` while it is missing.
 
 The upload takes minutes, depending on the FTP connection. While it runs, the
 installation holds a mixture of old and new files, and requests can fail.

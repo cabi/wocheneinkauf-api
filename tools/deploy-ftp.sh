@@ -18,8 +18,9 @@
 #   RELEASE_DIR      optional. The release to upload, default var/release.
 #
 # The password file of the web client (.htpasswd in the release root, written by
-# tools/build-release.php) is uploaded like every file of the release root and
-# gets mode 644 on the server. --env-only uploads the env file alone.
+# tools/build-release.php) is uploaded before public/, whose .htaccess refers to
+# it: Apache answers 500 for the web client while the file is missing. It gets
+# mode 644 on the server. --env-only uploads the env file alone.
 #
 # The upload replaces the top-level entries of the release in FTP_REMOTE_DIR:
 # every directory is mirrored with --delete, every file is put. Everything else
@@ -150,21 +151,29 @@ commands=("${settings[@]}" "cls -1 -a \"$(escape "$remote_dir")\"" 'set cmd:fail
 # files, for example the vendor/ files, and a rollback uploads older files on
 # purpose. Files with the same size and the same modification time are still
 # skipped, as with every mirror.
+#
+# Directories first, public/ as the last one. A missing installation directory
+# is created by the first mirror, so the files land in a directory that exists,
+# and public/, whose .htaccess refers to the password file of the web client, is
+# mirrored only after that file is in place.
 for entry in "${entries[@]}"; do
-    if [[ -d $entry ]]; then
-        entry=${entry##*/}
+    if [[ -d $entry && ${entry##*/} != public ]]; then
         mirror='mirror -R --delete --upload-older -v'
-        if [[ $entry == var ]]; then
+        if [[ ${entry##*/} == var ]]; then
             mirror+=" --exclude '^cache/$' --exclude '^images/$' --exclude '^log/$'"
         fi
-        commands+=("$mirror -- \"$(escape "$release_dir/$entry")\" \"$(escape "$remote_root/$entry")\"")
+        commands+=("$mirror -- \"$(escape "$entry")\" \"$(escape "$remote_root/${entry##*/}")\"")
     fi
 done
-
-# A missing installation directory is created by the first mirror, so the
-# directories go first and the files land in a directory that exists.
+if [[ $env_only == false && -d $release_dir/public ]]; then
+    if [[ -f $release_dir/.htpasswd ]]; then
+        chmod 644 "$release_dir/.htpasswd"
+        commands+=("put -O \"$(escape "$base")\" \"$(escape "$release_dir/.htpasswd")\"" "chmod 644 \"$(escape "$remote_root")/.htpasswd\"")
+    fi
+    commands+=("mirror -R --delete --upload-older -v -- \"$(escape "$release_dir/public")\" \"$(escape "$remote_root/public")\"")
+fi
 for entry in "${entries[@]}"; do
-    if [[ -f $entry ]]; then
+    if [[ -f $entry && ${entry##*/} != .htpasswd ]]; then
         commands+=("put -O \"$(escape "$base")\" \"$(escape "$entry")\"")
     fi
 done
@@ -174,12 +183,6 @@ done
 if [[ -f $release_dir/.env.local.php ]]; then
     chmod 600 "$release_dir/.env.local.php"
     commands+=("chmod 600 \"$(escape "$remote_root")/.env.local.php\"")
-fi
-# The password file of the web client gets the same mode there. Apache often runs
-# as another user than the FTP account, and --env-only leaves the file untouched.
-if [[ $env_only == false && -f $release_dir/.htpasswd ]]; then
-    chmod 644 "$release_dir/.htpasswd"
-    commands+=("chmod 644 \"$(escape "$remote_root")/.htpasswd\"")
 fi
 if [[ $env_only == false ]]; then
     commands+=("rm -rf \"$(escape "$remote_root")/var/cache/prod\"")
