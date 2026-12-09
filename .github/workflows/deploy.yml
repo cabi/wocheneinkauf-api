@@ -87,6 +87,7 @@ jobs:
           WOCHENEINKAUF_CONTACT: ${{ vars.WOCHENEINKAUF_CONTACT }}
           WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
           TRUSTED_PROXIES: ${{ vars.TRUSTED_PROXIES }}
+          WOCHENEINKAUF_EVENTS_TOTAL: ${{ vars.WOCHENEINKAUF_EVENTS_TOTAL }}
 
       - name: Write the env file into the release
         # Checks the configuration with the classes of the release, then writes

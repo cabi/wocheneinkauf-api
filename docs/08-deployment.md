@@ -298,7 +298,9 @@ server.
 | `FTP_PASSWORD` | the password of the FTP account |
 
 The variables are optional. An empty or missing variable keeps the value of
-`deploy/.env.production.local.example`.
+`deploy/.env.production.local.example`. Every optional setting of the template
+is set the same way, by a variable with its name: the template has the setting
+commented out, and a set variable writes it into the env file.
 
 | Variable | Content, as in section 2 |
 | --- | --- |
@@ -308,6 +310,7 @@ The variables are optional. An empty or missing variable keeps the value of
 | `WOCHENEINKAUF_API_PREFIX` | the API prefix, usually `/` |
 | `TRUSTED_PROXIES` | the proxies that terminate TLS |
 | `FTP_REMOTE_DIR` | the installation directory on the server, for example `/INSTALLATION_DIR`. Default `/`, the top directory of the FTP account |
+| `WOCHENEINKAUF_EVENTS_TOTAL` | optional: the long polls all lists together may have open, `pm.max_children - 4` or below (section 1). Unset keeps the default of the template |
 
 `tools/render-production-env.php` writes these values into a copy of the
 template, and the workflow builds that copy. The script overwrites its target

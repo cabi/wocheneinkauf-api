@@ -21,7 +21,8 @@ use Symfony\Component\Dotenv\Exception\FormatException;
  *
  * Every KEY=VALUE line of the template whose KEY is set and not empty in the
  * environment gets the value of the environment variable, in the quoting style
- * of the template line. Other lines stay as they are. The target is written
+ * of the template line. A commented out KEY=VALUE line, an optional setting,
+ * loses its "#" when its KEY is set. Other lines stay as they are. The target is written
  * with mode 0600 and overwritten without asking, so pass another target on a
  * machine that has a filled-in deploy/.env.production.local.
  *
@@ -43,7 +44,8 @@ final class RenderProductionEnv
           <target>    file to write, mode 0600 (default: deploy/.env.production.local)
 
         Every KEY=VALUE line of the template whose KEY is set and not empty in
-        the environment gets the value of the environment variable.
+        the environment gets the value of the environment variable. A commented
+        out KEY=VALUE line loses its "#" when its KEY is set.
 
         Options:
           -h, --help  show this help
@@ -53,8 +55,12 @@ final class RenderProductionEnv
     private const DEFAULT_TEMPLATE = 'deploy/.env.production.local.example';
     private const DEFAULT_TARGET = 'deploy/.env.production.local';
 
-    /** A KEY=VALUE line. The groups: line start with an optional "export", the key, "=", the value, the line end. */
-    private const ASSIGNMENT = '/^([ \t]*(?:export[ \t]+)?)(_*[A-Z][A-Z0-9_]*)(=)([^\n]*?)(\r?\n|$)/mi';
+    /**
+     * A KEY=VALUE line, with or without a leading "#" (a commented line is an
+     * optional setting). The groups: indentation, "#", "export" and spaces, the
+     * key, "=", the value, the line end.
+     */
+    private const ASSIGNMENT = '/^([ \t]*)(#?)([ \t]*(?:export[ \t]+)?)(_*[A-Z][A-Z0-9_]*)(=)([^\n]*?)(\r?\n|$)/mi';
 
     /** A value that needs no quotes: no whitespace and none of the characters that start a quote, a variable or a comment. */
     private const PLAIN_VALUE = '/^[^\s"\'\\\\$#]+$/D';
@@ -126,13 +132,14 @@ final class RenderProductionEnv
 
         $names = [];
         $rendered = preg_replace_callback(self::ASSIGNMENT, static function (array $line) use (&$names): string {
-            $value = getenv($line[2]);
+            $value = getenv($line[4]);
             if ($value === false || $value === '') {
                 return $line[0];
             }
-            $names[] = $line[2];
+            $names[] = $line[4];
 
-            return $line[1].$line[2].$line[3].self::quote($line[2], $value, $line[4]).$line[5];
+            // The "#" is left out, so an optional setting becomes active.
+            return $line[1].$line[3].$line[4].$line[5].self::quote($line[4], $value, $line[6]).$line[7];
         }, $contents);
         if ($rendered === null) {
             throw new RenderException("Cannot parse $template.");

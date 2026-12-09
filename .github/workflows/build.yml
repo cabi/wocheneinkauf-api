@@ -150,6 +150,7 @@ jobs:
           WOCHENEINKAUF_CONTACT: ${{ vars.WOCHENEINKAUF_CONTACT }}
           WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
           TRUSTED_PROXIES: ${{ vars.TRUSTED_PROXIES }}
+          WOCHENEINKAUF_EVENTS_TOTAL: ${{ vars.WOCHENEINKAUF_EVENTS_TOTAL }}
 
       - name: Build the release
         run: php tools/build-release.php --build-web
