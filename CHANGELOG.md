@@ -26,7 +26,11 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
 
 ### Own changes
 
-Nothing yet.
+- Rate limit rows in the `rate_buckets` table live for the whole window of
+  their bucket (a minute, an hour, a day) instead of until the bucket is full
+  again. Nothing changes for clients. The test `writes` of
+  `tests/Api/RateLimitTest.php` failed once in CI on a slow runner, because its
+  row expired while the clock of the test stood still.
 
 ## [1.0.3] — 2026-12-09
 

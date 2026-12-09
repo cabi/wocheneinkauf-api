@@ -63,10 +63,17 @@ final readonly class BucketState implements LimiterStateInterface, \JsonSerializ
         return $this->id;
     }
 
-    /** Seconds until the bucket is full again; after that the storage may forget the bucket. */
+    /**
+     * Seconds until the bucket is full again even if nothing more is taken
+     * from it: the window of the bucket. After that the storage may forget the
+     * bucket, because a fresh one would be the same. The remaining time until
+     * full would be shorter, but the storage measures it in real time while the
+     * refill follows the injected clock; a row that is gone too early turns
+     * into a full bucket.
+     */
     public function getExpirationTime(): int
     {
-        return (int) ceil(($this->capacity - $this->tokens) / $this->rate);
+        return (int) ceil($this->capacity / $this->rate);
     }
 
     /** @return array{id: string, tokens: float, updated_at: float, rate: float, capacity: float} */

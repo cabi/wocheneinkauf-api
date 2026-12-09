@@ -3,9 +3,12 @@
 declare(strict_types=1);
 
 use App\RateLimit\ContinuousBucketLimiter;
+use App\Tests\ApiTestCase;
 use PHPUnit\Framework\Assert;
+use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\RateLimiter\LimiterStateInterface;
+use Symfony\Component\RateLimiter\Storage\CacheStorage;
 use Symfony\Component\RateLimiter\Storage\StorageInterface;
 
 /*
@@ -164,5 +167,31 @@ describe('test_ratelimit.py', function (): void {
         $clock->sleep(5);
         expect($limiter->peek('b', 'k', 2, 10))->toBeNull()
             ->and($limiter->peek('b', 'k', 0, 10))->toBeNull(); // 0 = no limit
+    });
+});
+
+/*
+ * Not a port. The storage of the application is a database table whose rows
+ * expire in real time, while the clock of the refill can stand still (every
+ * test freezes it). A row that expires as soon as its bucket would be full
+ * vanished under a slow test runner, and the hits that followed started over
+ * with a full bucket (tests/Api/RateLimitTest.php, "writes").
+ */
+describe('extra: the storage forgets a bucket only when a fresh one is the same', function (): void {
+    it('extra: a bucket outlives its window while its clock stands still', function (): void {
+        $pool = ApiTestCase::serviceContainer()->get('app.rate_limit.bucket_pool');
+        Assert::assertInstanceOf(CacheItemPoolInterface::class, $pool);
+
+        $limiter = new ContinuousBucketLimiter(new CacheStorage($pool), new MockClock('@1000'));
+        expect($limiter->hit('writes', 'list-1', 120, 60))->toBeNull();
+
+        // More real time than the first second of the bucket.
+        usleep(1_100_000);
+
+        for ($i = 0; $i < 119; ++$i) {
+            expect($limiter->hit('writes', 'list-1', 120, 60))->toBeNull();
+        }
+
+        Assert::assertEqualsWithDelta(0.5, $limiter->hit('writes', 'list-1', 120, 60), 1e-9);
     });
 });
