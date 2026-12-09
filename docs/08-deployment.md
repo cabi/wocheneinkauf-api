@@ -613,6 +613,13 @@ not with the next response (`src/Cleanup/CleanupService.php:32-47`). A database
 with a pending migration gets no pass and therefore no such entry
 (`src/Cleanup/CleanupTerminateListener.php:24-26`, `tests/Api/CleanupCadenceTest.php:301-319`).
 
+An entry `You have requested a non-existent parameter` right after the database
+credentials were changed means that `DATABASE_URL` is read with a parameter
+prefix again: the container then reads the `%XX` of an encoded password as the
+name of a parameter (`config/packages/doctrine.yaml`,
+`tests/Api/DatabaseUrlTest.php`). Every path answers `500` in that case, and
+the terminate phase fails the same way, so the body is printed twice.
+
 ## 10. Cleanup, long polling and rate limits
 
 - No cron job is needed. The cleanup (expired share bundles, old undo receipts,
