@@ -126,7 +126,8 @@ jobs:
         run: php tools/build-release.php --env-only
 
       - name: Install lftp and zip
-        if: env.MODE != 'dry'
+        # Every mode needs them: zip for the archive of a deployment or of a dry
+        # run, lftp for its upload or for the script of a rollback.
         run: |
           sudo apt-get update
           # ca-certificates: lftp verifies the server certificate, a minimal image may lack the roots.
@@ -134,9 +135,10 @@ jobs:
           sudo apt-get install --yes lftp ca-certificates zip openssl
 
       - name: Pack the release
-        if: env.MODE == 'deploy'
+        if: env.MODE != 'rollback'
         # One archive instead of some 3,000 files: the unpack script on the
-        # server extracts it and swaps the entries in (tools/unpack.php).
+        # server extracts it and swaps the entries in (tools/unpack.php). A dry
+        # run packs it too, so that the summary shows the real upload.
         run: |
           # A subshell: the working directory of the following steps stays the checkout.
           (cd var/release && zip -qr -y "$RUNNER_TEMP/release.zip" .)
