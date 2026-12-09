@@ -149,7 +149,7 @@ commands=("${settings[@]}" "cls -1 -a \"$(escape "$remote_dir")\"" 'set cmd:fail
 for entry in "${entries[@]}"; do
     if [[ -d $entry ]]; then
         entry=${entry##*/}
-        mirror='mirror -R --delete --upload-older'
+        mirror='mirror -R --delete --upload-older -v'
         if [[ $entry == var ]]; then
             mirror+=" --exclude '^cache/$' --exclude '^images/$' --exclude '^log/$'"
         fi
@@ -199,6 +199,11 @@ lftp_commands=${commands[0]}
 for command in "${commands[@]:1}"; do
     lftp_commands+="; $command"
 done
-LFTP_PASSWORD=$FTP_PASSWORD lftp --env-password -u "$FTP_USER" "$host" -e "$lftp_commands" </dev/null ||
+# Every transferred file gets a line with the time, so that the log of the job
+# shows how far the upload is and how long the server takes for a file.
+LFTP_PASSWORD="$FTP_PASSWORD" lftp --env-password -u "$FTP_USER" "$host" -e "$lftp_commands" </dev/null 2>&1 |
+    while IFS= read -r line; do
+        printf '%s %s\n' "$(date -u +%H:%M:%S)" "$line"
+    done ||
     fail "the upload failed. See the lftp output above."
 printf 'Uploaded %s to %s.\n' "$release_dir" "$remote_dir"

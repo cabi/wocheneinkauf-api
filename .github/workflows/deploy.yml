@@ -44,7 +44,7 @@ jobs:
     name: Deploy
     needs: build
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 150
     environment: production
     # A pushed tag deploys. A manual run with the target "ftp" deploys too; the
     # target "null" only prints both steps, so the job runs for every trigger.
