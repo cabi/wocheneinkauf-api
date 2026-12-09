@@ -146,3 +146,19 @@ jobs:
           WOCHENEINKAUF_API_PREFIX: ${{ vars.WOCHENEINKAUF_API_PREFIX }}
           WOCHENEINKAUF_SETUP_TOKEN: ${{ secrets.WOCHENEINKAUF_SETUP_TOKEN }}
         run: tools/trigger-migration.sh
+
+      - name: Clear the setup token on the server
+        # The token allowed the migration and is not needed until the next one.
+        # The env file is rendered again from the template, whose token line is
+        # empty, and uploaded alone: the setup endpoint answers 404 from now on
+        # (docs/08-deployment.md, section 6, step 6).
+        if: github.event_name == 'push' || inputs.target == 'ftp'
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ vars.FTP_REMOTE_DIR }}
+        run: |
+          WOCHENEINKAUF_SETUP_TOKEN='' php tools/render-production-env.php
+          php tools/build-release.php --env-only
+          tools/deploy-ftp.sh --env-only

@@ -3,7 +3,7 @@
 # Uploads a release to the server with lftp. The mirror commands are the ones from
 # docs/08-deployment.md, section "Upload by hand".
 #
-# Usage: tools/deploy-ftp.sh [--dry-run]
+# Usage: tools/deploy-ftp.sh [--dry-run] [--env-only]
 #
 # Environment:
 #   FTP_HOST         required, with a scheme: ftp://HOST for explicit FTPS on
@@ -27,6 +27,9 @@
 # cache again.
 # --dry-run prints the command list with the file count and size, without
 # connecting. A real run needs lftp, both need GNU find.
+# --env-only uploads .env.local.php alone and leaves the compiled cache: the
+# pipeline uses it right after the migration, to replace the setup token by an
+# empty one.
 #
 # Exit codes: 0 success, 1 on any error.
 
@@ -34,6 +37,7 @@ set -euo pipefail
 
 name=${0##*/}
 dry_run=false
+env_only=false
 
 usage() {
     sed -n '3,/^set -euo/p' "$0" | sed '$d' | sed -E 's/^# ?//'
@@ -55,6 +59,7 @@ escape() {
 while (($#)); do
     case $1 in
         --dry-run) dry_run=true ;;
+        --env-only) env_only=true ;;
         -h | --help)
             usage
             exit 0
@@ -92,6 +97,16 @@ fi
 # The top-level entries of the release, dotfiles included, in name order.
 shopt -s nullglob dotglob
 entries=("$release_dir"/*)
+# --env-only uploads the env file alone (docs/08-deployment.md, section 4):
+# the pipeline renders it without the setup token and replaces the file on the
+# server right after the migration. The compiled cache stays, a changed env
+# file takes effect with the next request.
+if [[ $env_only == true ]]; then
+    if [[ ! -f $release_dir/.env.local.php ]]; then
+        fail "RELEASE_DIR has no .env.local.php: $release_dir. Build the release first."
+    fi
+    entries=("$release_dir/.env.local.php")
+fi
 if ((${#entries[@]} == 0)); then
     fail "RELEASE_DIR is empty: $release_dir. Build the release first, see docs/08-deployment.md, section \"Build the release\"."
 fi
@@ -156,7 +171,10 @@ if [[ -f $release_dir/.env.local.php ]]; then
     chmod 600 "$release_dir/.env.local.php"
     commands+=("chmod 600 \"$(escape "$remote_root")/.env.local.php\"")
 fi
-commands+=("rm -rf \"$(escape "$remote_root")/var/cache/prod\"" 'quit')
+if [[ $env_only == false ]]; then
+    commands+=("rm -rf \"$(escape "$remote_root")/var/cache/prod\"")
+fi
+commands+=('quit')
 
 if [[ $dry_run == true ]]; then
     printf 'Dry run: nothing is uploaded.\n'
@@ -164,8 +182,12 @@ if [[ $dry_run == true ]]; then
     for command in "${commands[@]}"; do
         printf '      %s\n' "$command"
     done
-    find "$release_dir" \( -path "$release_dir/var/cache/*" -o -path "$release_dir/var/images/*" -o -path "$release_dir/var/log/*" \) -prune -o -type f -printf '%s\n' |
-        awk '{ total += $1; files++ } END { printf "  Upload: %d files, %.1f MB from %s to %s\n", files, total / 1048576, release_dir, remote_dir }' release_dir="$release_dir" remote_dir="$remote_dir"
+    if [[ $env_only == true ]]; then
+        printf '  Upload: .env.local.php to %s\n' "$remote_dir"
+    else
+        find "$release_dir" \( -path "$release_dir/var/cache/*" -o -path "$release_dir/var/images/*" -o -path "$release_dir/var/log/*" \) -prune -o -type f -printf '%s\n' |
+            awk '{ total += $1; files++ } END { printf "  Upload: %d files, %.1f MB from %s to %s\n", files, total / 1048576, release_dir, remote_dir }' release_dir="$release_dir" remote_dir="$remote_dir"
+    fi
     exit 0
 fi
 

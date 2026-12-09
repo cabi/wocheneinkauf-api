@@ -336,10 +336,11 @@ Only one deployment runs at a time. A second tag waits for the first one.
 
 A release from the pipeline differs from a release built on your machine:
 
-- It keeps `WOCHENEINKAUF_SETUP_TOKEN`, because the next release needs the token
-  for its migration. The endpoint therefore stays on, and step 6 of section 6
-  does not apply. The token is in the GitHub secrets and in `.env.local.php`
-  on the server.
+- The setup token is only on the server while the job runs. The job renders the
+  env file with the token for the migration and, as its last step, renders it
+  again without the token and uploads `.env.local.php` alone: the setup endpoint
+  answers `404` again as soon as the job has finished (section 6, step 6). Only
+  a job that fails between the upload and that step leaves the token behind.
 - It has no warm cache. The upload script deletes `var/cache/prod` of the
   previous release, and the first request after the upload builds the cache
   again, which takes a few seconds (section 7, step 4).
@@ -531,9 +532,10 @@ their size without connecting.
    compiled container in `var/cache/prod` and takes a few seconds. Then the
    web shell appears and you can create a list.
 6. Clear the setup token, right after the migration and before the site goes
-   live: the token stays valid until it is removed from `.env.local.php`. With
+   live. GitHub Actions does this as the last step of the job (section 4); by
+   hand: the token stays valid until it is removed from `.env.local.php`. With
    an empty `WOCHENEINKAUF_SETUP_TOKEN` the endpoint answers `404` and no
-   can be triggered. Either set `WOCHENEINKAUF_SETUP_TOKEN=` in
+   migration can be triggered. Either set `WOCHENEINKAUF_SETUP_TOKEN=` in
    `deploy/.env.production.local`, run `make release` and upload only
    `.env.local.php`, or change the line in `.env.local.php` on the server to
    `'WOCHENEINKAUF_SETUP_TOKEN' => '',`. A change of `.env.local.php` takes
@@ -557,7 +559,8 @@ With GitHub Actions, steps 2 to 6 are one pushed tag (section 4).
    container refers to the files of the previous release.
 5. Run `setup/migrate` again when the release notes announce a migration.
    Until then, the API answers `503 schema_outdated` and the web shell shows
-   no data. Set the setup token for this step and clear it afterwards.
+   no data. Set the setup token for this step; the job clears it afterwards
+   (section 4).
 6. Check `healthz`.
 
 ## 8. Rollback
@@ -565,8 +568,9 @@ With GitHub Actions, steps 2 to 6 are one pushed tag (section 4).
 Point the document root back at the `public/` directory of the previous
 release and check `healthz`. Nothing has to be uploaded: the previous release
 still has its compiled container in `var/cache/prod`. The `.env.local.php` of
-the previous release holds the setup token it was built with, when it was
-built with one: blank the token there first (section 6, step 6), otherwise the
+the previous release has an empty setup token when its job finished (section
+4); a job that failed between the upload and the clearing step leaves the
+token in the file: blank it there first (section 6, step 6), otherwise the
 rollback switches the setup endpoint on again. When the document root cannot
 be changed, upload the kept
 `var/release-YYYY-MM-DD` directory as in section 5 instead, delete
