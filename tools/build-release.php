@@ -188,8 +188,8 @@ final class BuildRelease
         self::assertReadableFile($envFile, self::ENV_FILE_HINT);
         self::assertReadableFile($projectDir.'/composer.json', 'composer.json');
         self::assertReadableFile($projectDir.'/composer.lock', 'composer.lock');
-        self::assertExecutable('composer', 'Composer is part of the ddev web container: run "make release" or "ddev exec php tools/build-release.php".');
-        self::ensureWebClient($projectDir, $buildWeb);
+        FileTools::assertExecutable('composer', 'Composer is part of the ddev web container: run "make release" or "ddev exec php tools/build-release.php".');
+        WebClient::ensureBuilt($projectDir, $buildWeb);
     }
 
     private static function assertReadableFile(string $path, string $what): void
@@ -199,38 +199,6 @@ final class BuildRelease
         }
     }
 
-    private static function assertExecutable(string $name, string $hint): void
-    {
-        $path = getenv('PATH');
-        foreach (explode(PATH_SEPARATOR, $path === false ? '' : $path) as $dir) {
-            if (is_executable(rtrim($dir, '/').'/'.$name)) {
-                return;
-            }
-        }
-
-        throw new BuildException("$name was not found in PATH. $hint");
-    }
-
-    /** The web shell is part of the release, so app/web/ must be built. */
-    private static function ensureWebClient(string $projectDir, bool $build): void
-    {
-        $index = $projectDir.'/app/web/index.html';
-        if (! $build && is_file($index)) {
-            return;
-        }
-        if (! $build) {
-            throw new BuildException('app/web/index.html is missing. Build the web client with "ddev exec npm --prefix web run build" or pass --build-web.');
-        }
-        if (!is_dir($projectDir.'/web/node_modules')) {
-            throw new BuildException('web/node_modules is missing. Run "ddev exec npm ci --prefix web" first.');
-        }
-        self::assertExecutable('npm', 'npm is part of the ddev web container (nodejs_version in .ddev/config.yaml).');
-        fwrite(STDOUT, "Building the web client...\n");
-        FileTools::run(['npm', '--prefix', 'web', 'run', 'build'], $projectDir);
-        if (!is_file($index)) {
-            throw new BuildException('The web build finished without creating app/web/index.html.');
-        }
-    }
 
     private static function assemble(string $projectDir, string $envFile, string $out): void
     {
@@ -889,9 +857,49 @@ final class WebPassword
     }
 }
 
+/** The web shell of the release: app/web/ is built from web/ before it is copied. */
+final class WebClient
+{
+    /**
+     * Makes sure app/web/index.html exists: built when $build is on, otherwise
+     * it must be there already.
+     */
+    public static function ensureBuilt(string $projectDir, bool $build): void
+    {
+        $index = $projectDir.'/app/web/index.html';
+        if (!$build && is_file($index)) {
+            return;
+        }
+        if (!$build) {
+            throw new BuildException('app/web/index.html is missing. Build the web client with "ddev exec npm --prefix web run build" or pass --build-web.');
+        }
+        if (!is_dir($projectDir.'/web/node_modules')) {
+            throw new BuildException('web/node_modules is missing. Run "ddev exec npm ci --prefix web" first.');
+        }
+        FileTools::assertExecutable('npm', 'npm is part of the ddev web container (nodejs_version in .ddev/config.yaml).');
+        fwrite(STDOUT, "Building the web client...\n");
+        FileTools::run(['npm', '--prefix', 'web', 'run', 'build'], $projectDir);
+        if (!is_file($index)) {
+            throw new BuildException('The web build finished without creating app/web/index.html.');
+        }
+    }
+}
+
 /** Files, directories and external commands of the build. */
 final class FileTools
 {
+    /** Fails when the command is not in PATH, with a hint on how to get it. */
+    public static function assertExecutable(string $name, string $hint): void
+    {
+        $path = getenv('PATH');
+        foreach (explode(PATH_SEPARATOR, $path === false ? '' : $path) as $dir) {
+            if (is_executable(rtrim($dir, '/').'/'.$name)) {
+                return;
+            }
+        }
+
+        throw new BuildException("$name was not found in PATH. $hint");
+    }
     /** Writes the file and sets its mode: .env.local.php is readable by its owner only. */
     public static function writeFile(string $file, string $text, int $mode = 0644): void
     {
