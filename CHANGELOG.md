@@ -26,14 +26,22 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
 
 ### Own changes
 
+Nothing yet.
+
+## [1.0.5] — 2026-12-10
+
+Based on upstream `v0.0.5` (`a7bc028`). No sync.
+
+### Own changes
+
 - The first deployment of 1.0.4 stopped before the switch: the one-time
   script of the deployment sat behind the password of the web client, so the
   workflow of GitHub Actions, which sends none, got no answer. The password
-  rules of the build leave `unpack-` with 32 hex digits open now.
+  rules of the build leave `unpack-` with 32 hex digits open now (8084ac9).
 - `make test-e2e WEB_PASSWORD=1` has run its tests without the password since
   the release 1.0.4 was built: a masked value had replaced the `1` of the
   variable in the `Makefile`. The variable now takes the value of the
-  argument, so the stage with the password is covered again.
+  argument, so the stage with the password is covered again (8084ac9).
 
 ## [1.0.4] — 2026-12-10
 
@@ -204,7 +212,8 @@ the browser settings", merge request !8).
 - Black-box workflow tests against a running Apache + php-fpm stage
   (`make test-e2e`).
 
-[Unreleased]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.4...HEAD
+[Unreleased]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.5...HEAD
+[1.0.5]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.1...v1.0.2
