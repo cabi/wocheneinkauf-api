@@ -26,7 +26,9 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
 
 ### Own changes
 
-Nothing yet.
+- `77febf1` docs(deploy): the first archive deployment needs the line for the
+  one-time script in the rules of the web password that are already on the
+  server; the deployment stops with `401` before anything changes otherwise.
 
 ## [1.0.5] — 2026-12-10
 
