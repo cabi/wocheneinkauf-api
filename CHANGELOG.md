@@ -26,11 +26,19 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
 
 ### Own changes
 
+Nothing yet.
+
+## [1.0.4] — 2026-12-10
+
+Based on upstream `v0.0.5` (`a7bc028`). No sync.
+
+### Own changes
+
 - Rate limit rows in the `rate_buckets` table live for the whole window of
   their bucket (a minute, an hour, a day) instead of until the bucket is full
   again. Nothing changes for clients. The test `writes` of
   `tests/Api/RateLimitTest.php` failed once in CI on a slow runner, because its
-  row expired while the clock of the test stood still.
+  row expired while the clock of the test stood still (3a03204).
 - The deployment with GitHub Actions uploads the release as one archive,
   together with a script that switches it in on the server
   (`tools/unpack.php`), instead of some 3,000 single files: that upload took
@@ -39,7 +47,8 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
   with the new target `rollback` does. The deployment needs the new secret
   `WOCHENEINKAUF_DEPLOY_TOKEN`. The build refuses `WOCHENEINKAUF_IMAGES`
   inside `app/`, `bin/`, `config/`, `src/` or `vendor/` now, like inside
-  `public/`, because a deployment replaces these directories.
+  `public/`, because a deployment replaces these directories (030334c,
+  af811b9).
 
 ## [1.0.3] — 2026-12-09
 
@@ -188,7 +197,8 @@ the browser settings", merge request !8).
 - Black-box workflow tests against a running Apache + php-fpm stage
   (`make test-e2e`).
 
-[Unreleased]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.4...HEAD
+[1.0.4]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/cabi/wocheneinkauf-api/compare/v1.0.0...v1.0.1
