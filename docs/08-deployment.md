@@ -412,6 +412,12 @@ What the password does and what it does not:
   (`unpack-` and 32 hex digits, in `public/`) needs no password: it carries
   a token of its own, answers `403` without it and deletes itself. A path
   with another name still asks for the password.
+- This exception is part of the rules that the release build writes into
+  `public/.htaccess`. A server whose rules come from a release before 1.0.4
+  keeps the script out: the deployment stops with `401` before anything
+  changes. Add the `SetEnvIf` line for `unpack-` once by hand next to the
+  other `SetEnvIf` line there (with the API prefix in front), as it was done
+  for this server.
 - An unknown path asks for the password too: the web client is protected by
   default, the paths of the API are the exception.
 - The folder protection of the hoster is the wrong tool: it locks the API as
