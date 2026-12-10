@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Tests\E2E\E2ETestCase;
-use App\Tests\E2E\WebPassword;
 use PHPUnit\Framework\Assert;
 
 /*
@@ -131,7 +130,7 @@ function unpackPrepare(string $token, ?string $archive): string
 /** @return array<string, mixed> */
 function unpackPost(string $token, string $name, string $mode): array
 {
-    $response = E2ETestCase::request('POST', "/$name", ['json' => ['token' => $token, 'mode' => $mode], ...WebPassword::auth()]);
+    $response = E2ETestCase::request('POST', "/$name", ['json' => ['token' => $token, 'mode' => $mode]]);
     Assert::assertSame(200, $response->status, $response->raw);
     Assert::assertSame('application/json', $response->headers['content-type'] ?? '', $response->raw);
     $ok = $response->json['ok'] ?? null;
@@ -249,7 +248,7 @@ describe('unpack workflow', function (): void {
     it('answers 403 to a wrong token and keeps the script', function (): void {
         $name = unpackPrepare(unpackToken(), null);
 
-        $response = E2ETestCase::request('POST', "/$name", ['json' => ['token' => unpackToken(), 'mode' => 'rollback'], ...WebPassword::auth()]);
+        $response = E2ETestCase::request('POST', "/$name", ['json' => ['token' => unpackToken(), 'mode' => 'rollback']]);
 
         Assert::assertSame(403, $response->status, $response->raw);
         Assert::assertSame('unauthorized', $response->json['detail'] ?? null, $response->raw);
@@ -262,7 +261,7 @@ describe('unpack workflow', function (): void {
         $token = unpackToken();
         $name = unpackPrepare($token, null);
 
-        $response = E2ETestCase::request('POST', "/$name", ['json' => ['token' => $token, 'mode' => 'rollback'], ...WebPassword::auth()]);
+        $response = E2ETestCase::request('POST', "/$name", ['json' => ['token' => $token, 'mode' => 'rollback']]);
 
         Assert::assertSame(409, $response->status, $response->raw);
         Assert::assertSame('nothing to roll back to', $response->json['detail'] ?? null, $response->raw);
@@ -274,7 +273,7 @@ describe('unpack workflow', function (): void {
         $token = unpackToken();
         $name = unpackPrepare($token, null);
 
-        $response = E2ETestCase::request('POST', "/$name", ['json' => ['token' => $token, 'mode' => 'redo'], ...WebPassword::auth()]);
+        $response = E2ETestCase::request('POST', "/$name", ['json' => ['token' => $token, 'mode' => 'redo']]);
 
         Assert::assertSame(400, $response->status, $response->raw);
         Assert::assertSame('unknown mode', $response->json['detail'] ?? null, $response->raw);

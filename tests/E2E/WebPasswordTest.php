@@ -67,6 +67,19 @@ it('asks for the password on an unknown path', function (): void {
     Assert::assertSame(401, $response->status, $response->raw);
 });
 
+it('needs no password on the one-time script of a deployment', function (): void {
+    $response = E2ETestCase::request('POST', WebPassword::url('/unpack-'.str_repeat('a1', 16).'.php'), ['json' => ['token' => 'wrong', 'mode' => 'deploy']]);
+
+    // No script is uploaded here, so the application answers 404. A 401 would stop the deployment of GitHub Actions.
+    Assert::assertNotSame(401, $response->status, $response->raw);
+});
+
+it('asks for the password on a path that only looks like the deployment script', function (): void {
+    $response = E2ETestCase::request('GET', WebPassword::url('/unpack-'.str_repeat('a1', 15).'.php'));
+
+    Assert::assertSame(401, $response->status, $response->raw);
+});
+
 /**
  * Every request of the API: the paths of docs/02-openapi.yaml with their
  * methods, {…} replaced by samples, and POST /setup/migrate. This is the net

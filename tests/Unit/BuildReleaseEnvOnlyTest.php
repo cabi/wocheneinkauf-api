@@ -239,6 +239,7 @@ describe('tools/build-release.php, password for the web client', function (): vo
         $htaccess = (string) file_get_contents($dir.'/public/.htaccess');
         Assert::assertStringContainsString('AuthType Basic'."\n".'AuthName "Wocheneinkauf"'."\n".'AuthUserFile "/srv/www/example/.htpasswd"', $htaccess);
         Assert::assertStringContainsString('SetEnvIf Request_URI "^/(healthz|info|words|privacy|lists|list|items|photos|images|events|bundles|bundle|setup)(/|\?|$)" WEK_API_REQUEST', $htaccess);
+        Assert::assertStringContainsString('SetEnvIf Request_URI "^/unpack-[0-9a-f]{32}\.php$" WEK_API_REQUEST', $htaccess, 'the one-time script of a deployment needs no password');
         Assert::assertStringContainsString("<RequireAny>\n    Require env WEK_API_REQUEST REDIRECT_WEK_API_REQUEST\n</RequireAny>\n<RequireAny>\n    Require valid-user\n</RequireAny>", $htaccess);
         Assert::assertDoesNotMatchRegularExpression('/^Require all granted$/m', $htaccess, 'the grant is gone');
         // The rules replace the grant line only: everything before and after it stays.
@@ -256,6 +257,7 @@ describe('tools/build-release.php, password for the web client', function (): vo
 
         expect($result['code'])->toBe(0, $result['output']);
         Assert::assertStringContainsString('SetEnvIf Request_URI "^('.preg_quote('/shop', '~').')?/(healthz|', (string) file_get_contents($dir.'/public/.htaccess'));
+        Assert::assertStringContainsString('SetEnvIf Request_URI "^('.preg_quote('/shop', '~').')?/unpack-[0-9a-f]{32}\.php$" WEK_API_REQUEST', (string) file_get_contents($dir.'/public/.htaccess'));
     });
 
     it('replaces the block of an earlier run instead of adding a second one', function (): void {

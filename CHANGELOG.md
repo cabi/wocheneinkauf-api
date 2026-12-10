@@ -26,7 +26,14 @@ points at the same commit (checked on 2026-12-09 with `git fetch --tags`).
 
 ### Own changes
 
-Nothing yet.
+- The first deployment of 1.0.4 stopped before the switch: the one-time
+  script of the deployment sat behind the password of the web client, so the
+  workflow of GitHub Actions, which sends none, got no answer. The password
+  rules of the build leave `unpack-` with 32 hex digits open now.
+- `make test-e2e WEB_PASSWORD=1` has run its tests without the password since
+  the release 1.0.4 was built: a masked value had replaced the `1` of the
+  variable in the `Makefile`. The variable now takes the value of the
+  argument, so the stage with the password is covered again.
 
 ## [1.0.4] — 2026-12-10
 

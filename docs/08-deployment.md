@@ -408,6 +408,10 @@ What the password does and what it does not:
 - A share link opened in a browser asks for the password as well, because
   the page belongs to the web client. The "Open in Android app" button
   appears only after the page loaded.
+- The one-time script of a deployment with GitHub Actions
+  (`unpack-` and 32 hex digits, in `public/`) needs no password: it carries
+  a token of its own, answers `403` without it and deletes itself. A path
+  with another name still asks for the password.
 - An unknown path asks for the password too: the web client is protected by
   default, the paths of the API are the exception.
 - The folder protection of the hoster is the wrong tool: it locks the API as
